@@ -29,3 +29,12 @@ export const saveDraftInputSchema = z.object({
   name: z.string().trim().max(200),
   form: campaignDraftFormSchema,
 });
+
+/** Cópia de um rascunho: mesmo formulário, sem id (cria outro) e sem agendamento. */
+export function duplicatedDraft(draft: Pick<CampaignDraftRow, "name" | "form">) {
+  const suffix = " (cópia)";
+  return {
+    name: `${draft.name.slice(0, 200 - suffix.length)}${suffix}`,
+    form: { ...draft.form, scheduleOn: false, scheduledAt: "" },
+  };
+}

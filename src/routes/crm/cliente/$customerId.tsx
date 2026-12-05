@@ -234,6 +234,40 @@ function Customer360Page() {
 
               <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 3, p: 3 }}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                  <Tags size={20} color="var(--mui-palette-primary-main, #7367F0)" />
+                  <Typography variant="h6" sx={{ fontWeight: 700 }}>Perfil no site</Typography>
+                </Stack>
+                {!(data as any).siteProfile ? (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                    Ainda sem navegação registrada. Aparece aqui quando a cliente (que aceitou os cookies) navegar na loja.
+                  </Typography>
+                ) : (() => {
+                  const sp = (data as any).siteProfile;
+                  const cats = (sp.topCategories || []).map((c: any) => c.categoria).join(", ");
+                  return (
+                    <Box sx={{ mt: 1 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                        {cats ? `Mais vê: ${cats}` : "Sem categoria dominante"}
+                        {sp.style ? ` · estilo ${sp.style === "festa" ? "festa" : "dia a dia"} (${sp.stylePct}%)` : ""}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                        Viu {sp.productsViewed} produto(s) · {sp.addedToCart} no carrinho
+                        {sp.priceMin != null ? ` · faixa R$ ${sp.priceMin.toFixed(0)}–${(sp.priceMax ?? sp.priceMin).toFixed(0)}` : ""}
+                        {sp.lastVisitAt ? ` · última visita ${datePt(sp.lastVisitAt)}` : ""}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5, fontWeight: 600 }}>ÚLTIMOS PRODUTOS VISTOS</Typography>
+                      <Stack spacing={0.25} sx={{ mt: 0.5 }}>
+                        {(sp.recent || []).map((r: any) => (
+                          <Typography key={`${r.product_id}-${r.visto_em}`} variant="body2">{r.produto}</Typography>
+                        ))}
+                      </Stack>
+                    </Box>
+                  );
+                })()}
+              </Box>
+
+              <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 3, p: 3 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                   <Repeat2 size={20} color="var(--mui-palette-primary-main, #7367F0)" />
                   <Typography variant="h6" sx={{ fontWeight: 700 }}>Segmentos atuais</Typography>
                 </Stack>

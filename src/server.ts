@@ -45,6 +45,7 @@ const POPUP_LOADER_JS_PATH = "/api/popup/loader.js";
 const POPUP_CONFIG_PATH = "/api/popup/config";
 const POPUP_VISIT_PATH = "/api/popup/visit";
 const POPUP_CAPTURE_PATH = "/api/popup/capture";
+const SITE_TRACK_PATH = "/api/site/track";
 const POPUP_GATE_CONFIG_PATH = "/api/popup/gate-config";
 const POPUP_GATE_UNLOCK_PATH = "/api/popup/gate-unlock";
 
@@ -527,6 +528,10 @@ function popupCorsHeaders(allowedOrigin: string | null): HeadersInit {
   };
 }
 
+async function siteTrackPreflight(): Promise<Response> {
+  return new Response(null, { status: 204, headers: popupCorsHeaders("*") });
+}
+
 async function popupCorsPreflight(request: Request): Promise<Response> {
   const allowed = await getAllowedPopupOrigin(request.headers.get("Origin"));
   return new Response(null, { status: 204, headers: popupCorsHeaders(allowed) });
@@ -589,6 +594,35 @@ async function handlePopupVisit(request: Request): Promise<Response> {
     status: 200,
     headers: { "content-type": "application/json", ...popupCorsHeaders(allowed) },
   });
+}
+
+// Pixel da loja (sandbox sem cookies/origem fixa): aceita a origem da loja e a do próprio sandbox do Shopify.
+async function handleSiteTrack(request: Request): Promise<Response> {
+  if (request.method === "OPTIONS") return siteTrackPreflight();
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  // O pixel customizado da Shopify roda em sandbox com origem própria ("null"), então não dá para travar por origem
+  // como no pop-up. Endpoint só insere eventos validados (tipos fixos, máx. 20 por chamada, tamanhos limitados).
+  const allowed = "*";
+  try {
+    const body = await request.json();
+    const { recordTrackEvents } = await import("./lib/site-tracking.server");
+    const result = await recordTrackEvents({
+      visitorToken: String(body?.visitorToken ?? ""),
+      email: body?.email ? String(body.email) : null,
+      phone: body?.phone ? String(body.phone) : null,
+      events: Array.isArray(body?.events) ? body.events : [],
+    });
+    return new Response(JSON.stringify({ success: true, ...result }), {
+      status: 200,
+      headers: { "content-type": "application/json", ...popupCorsHeaders(allowed) },
+    });
+  } catch (error) {
+    console.error("Falha ao registrar eventos do site:", error);
+    return new Response(JSON.stringify({ success: false }), {
+      status: 500,
+      headers: { "content-type": "application/json", ...popupCorsHeaders(allowed) },
+    });
+  }
 }
 
 async function handlePopupCapture(request: Request): Promise<Response> {
@@ -802,6 +836,9 @@ export default {
     }
     if (pathname === POPUP_VISIT_PATH) {
       return handlePopupVisit(request);
+    }
+    if (pathname === SITE_TRACK_PATH) {
+      return handleSiteTrack(request);
     }
     if (pathname === POPUP_CAPTURE_PATH) {
       return handlePopupCapture(request);

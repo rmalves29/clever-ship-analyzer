@@ -495,7 +495,27 @@ export const getCustomer360 = createServerFn({ method: "POST" })
         })),
       }));
 
+    // Perfil de navegação no site (etapa 2): vazio até o pixel da loja começar a enviar eventos.
+    const { data: siteRows } = await (supabaseAdmin.from("v_customer_site_profile" as any) as any)
+      .select("*")
+      .eq("customer_row_id", data.customerId)
+      .maybeSingle();
+    const siteProfile = siteRows
+      ? {
+          productsViewed: Number(siteRows.produtos_vistos ?? 0),
+          addedToCart: Number(siteRows.adicionou_carrinho ?? 0),
+          priceMin: siteRows.preco_min == null ? null : Number(siteRows.preco_min),
+          priceMax: siteRows.preco_max == null ? null : Number(siteRows.preco_max),
+          lastVisitAt: siteRows.ultima_visita ?? null,
+          topCategories: (siteRows.top_categorias ?? []) as Array<{ categoria: string; score: number }>,
+          style: siteRows.estilo ?? null,
+          stylePct: siteRows.estilo_pct == null ? null : Number(siteRows.estilo_pct),
+          recent: (siteRows.ultimos ?? []) as Array<{ produto: string; product_id: number; visto_em: string }>,
+        }
+      : null;
+
     return {
+      siteProfile,
       customer: {
         id: customer.id,
         name: [customer.first_name, customer.last_name].filter(Boolean).join(" ") || "Cliente sem nome",

@@ -1,7 +1,14 @@
 /** Motor real das automações de WhatsApp: enrollment por segmento, sequência de etapas
  *  (esperar + enviar) e estado por cliente. */
 
-import { automationDeliveryAction } from "./whatsapp-automation-delivery-state";
+import {
+  STUCK_RUN_MIN_MINUTES,
+  STUCK_RUN_REASON,
+  automationDeliveryAction,
+  automationRunEventKey,
+  decideStuckRun,
+  pickWaitingRun,
+} from "./whatsapp-automation-delivery-state";
 import { decideAutomationReentry } from "./whatsapp-automation-reentry";
 import { resolveWaitInput } from "./automation-wait";
 import { startOfBrazilDay } from "./brazil-day";
@@ -943,53 +950,89 @@ async function markRunsWaitingSend(runIds: string[], campaignId: string): Promis
   }
 }
 
-async function recoverWaitingSendRuns(automation: any): Promise<number> {
+const STUCK_RUNS_PER_AUTOMATION = 25;
+const STUCK_RUNS_PER_TICK = 40;
+
+/** Automações que têm execução aguardando envio há mais tempo que o normal (1 consulta por tick). */
+async function automationsWithStuckRuns(now: Date): Promise<Set<string>> {
   const supabaseAdmin = await admin();
+  const cutoff = new Date(now.getTime() - STUCK_RUN_MIN_MINUTES * 60_000).toISOString();
+  const { data, error } = await (supabaseAdmin.from("whatsapp_automation_runs") as any)
+    .select("automation_id")
+    .eq("status", "waiting_send")
+    .lte("updated_at", cutoff)
+    .limit(1000);
+  if (error) {
+    console.error("[automations-engine] Erro ao procurar execuções paradas:", error.message);
+    return new Set();
+  }
+  return new Set(((data ?? []) as Array<{ automation_id: string }>).map((row) => String(row.automation_id)));
+}
+
+/**
+ * Confere as execuções que ficaram aguardando o aviso da fila (ver `decideStuckRun`). Nunca envia nada:
+ * ou segue a sequência de uma mensagem que saiu há pouco, ou encerra a execução. Sequência antiga não é
+ * retomada — a cliente não pode receber o lembrete seguinte semanas depois.
+ */
+async function recoverWaitingSendRuns(automation: any, steps: AutomationStep[], options: { active: boolean; limit: number; now?: Date }): Promise<number> {
+  if (options.limit <= 0) return 0;
+  const supabaseAdmin = await admin();
+  const now = options.now ?? new Date();
+  const cutoff = new Date(now.getTime() - STUCK_RUN_MIN_MINUTES * 60_000).toISOString();
   const { data: runs, error } = await (supabaseAdmin.from("whatsapp_automation_runs") as any)
-    .select("id, customer_id, campaign_id, event_context")
+    .select("*")
     .eq("automation_id", automation.id)
     .eq("status", "waiting_send")
-    .not("campaign_id", "is", null)
-    .limit(500);
+    .lte("updated_at", cutoff)
+    .order("updated_at", { ascending: true })
+    .limit(options.limit);
   if (error) throw new Error(`Erro ao recuperar envios pendentes de automação: ${error.message}`);
   if (!runs?.length) return 0;
 
-  let recovered = 0;
-  for (const run of runs as any[]) {
-    const eventKey = String(
-      run.event_context?.automationEnrollmentKey ??
-        run.event_context?.order?.id ??
-        run.event_context?.checkout?.id ??
-        "",
-    );
-    let query = (supabaseAdmin.from("wa_campaign_recipients") as any)
-      .select("id, customer_id, status")
-      .eq("campaign_id", run.campaign_id)
-      .eq("customer_id", run.customer_id);
-    if (eventKey) query = query.eq("event_key", eventKey);
-    const { data: recipients, error: recipientError } = await query.limit(2);
-    if (recipientError) throw new Error(`Erro ao conferir envio da automação: ${recipientError.message}`);
-    const recipient = (recipients ?? [])[0];
-    if (!recipient) continue;
+  /** Só altera se a execução ainda estiver aguardando (a fila pode ter avisado nesse meio-tempo). */
+  const closeRun = async (runId: string, patch: Record<string, unknown>) => {
+    const { error: updateError } = await (supabaseAdmin.from("whatsapp_automation_runs") as any)
+      .update({ ...patch, next_run_at: null, updated_at: new Date().toISOString() })
+      .eq("id", runId)
+      .eq("status", "waiting_send");
+    if (updateError) throw new Error(`Erro ao encerrar execução parada: ${updateError.message}`);
+  };
 
-    if (recipient.status === "sent" || recipient.status === "delivered" || recipient.status === "read") {
-      await handleAutomationQueueResult({
-        campaignId: String(run.campaign_id),
-        customerId: String(run.customer_id),
-        outcome: "sent",
-      });
-      recovered++;
-    } else if (recipient.status === "failed" || recipient.status === "cancelled") {
-      await handleAutomationQueueResult({
-        campaignId: String(run.campaign_id),
-        customerId: String(run.customer_id),
-        outcome: "failed",
-        error: "Envio encerrado sem confirmação de sucesso.",
-      });
-      recovered++;
+  let handled = 0;
+  for (const run of runs as any[]) {
+    let recipientStatus: string | null = null;
+    if (run.campaign_id && run.customer_id) {
+      const { data: recipients, error: recipientError } = await (supabaseAdmin.from("wa_campaign_recipients") as any)
+        .select("id, status")
+        .eq("campaign_id", run.campaign_id)
+        .eq("customer_id", run.customer_id)
+        .eq("event_key", automationRunEventKey(run.event_context))
+        .limit(1);
+      if (recipientError) throw new Error(`Erro ao conferir envio da automação: ${recipientError.message}`);
+      recipientStatus = (recipients ?? [])[0]?.status ?? null;
     }
+    const current = steps.find((step) => step.id === run.current_step_id);
+    const action = decideStuckRun({
+      waitingMinutes: (now.getTime() - new Date(run.updated_at).getTime()) / 60_000,
+      recipientStatus,
+      automationActive: options.active,
+      isLastStep: current?.type === "send" && !current.nextStepId && !current.schedule,
+    });
+    if (action === "wait") continue;
+
+    if (action === "advance") {
+      await advanceRuns([run], steps, run.campaign_id ? String(run.campaign_id) : null);
+    } else if (action === "finish") {
+      await closeRun(String(run.id), { status: "completed", completed_at: new Date().toISOString(), last_error: null });
+    } else if (action === "close_sent" || action === "cancel_queued") {
+      // markRunsExited também cancela o item que ainda estiver na fila: nada sai atrasado.
+      await markRunsExited([String(run.id)], STUCK_RUN_REASON[action]);
+    } else {
+      await closeRun(String(run.id), { status: "failed", last_error: STUCK_RUN_REASON[action] });
+    }
+    handled++;
   }
-  return recovered;
+  return handled;
 }
 
 /** Contatos com esta tag (ex.: importados de outro sistema) nunca recebem disparo automático:
@@ -1316,6 +1359,15 @@ export async function runAutomationsTick(options?: { automationId?: string; forc
   let automationsProcessed = 0;
   let runsProcessed = 0;
   const failures: Array<{ automationId: string; nome: string; error: string }> = [];
+  // Execuções que ficaram aguardando o aviso da fila: confere poucas por tick para não pesar no banco.
+  const stuckAutomationIds = await automationsWithStuckRuns(new Date());
+  let stuckBudget = STUCK_RUNS_PER_TICK;
+  const recoverStuck = async (automation: any, steps: AutomationStep[], active: boolean): Promise<number> => {
+    if (stuckBudget <= 0 || !stuckAutomationIds.has(String(automation.id))) return 0;
+    const handled = await recoverWaitingSendRuns(automation, steps, { active, limit: Math.min(STUCK_RUNS_PER_AUTOMATION, stuckBudget) });
+    stuckBudget -= handled;
+    return handled;
+  };
   for (const a of automations) {
     // Recuperação de compras: fluxo próprio (tentativas + gate Meta), independente de etapas e do "ativo"
     // — quem liga/desliga é o próprio gate. Só roda pelo tick agendado do site publicado (requestHost).
@@ -1341,14 +1393,23 @@ export async function runAutomationsTick(options?: { automationId?: string; forc
       }
       continue;
     }
-    if (!a.ativo && !options?.force) continue;
     const steps = parseSteps(a.steps);
+    if (!a.ativo && !options?.force) {
+      // Desligada: nada entra nem sai, mas o que ficou aguardando envio é encerrado (nunca avança).
+      try {
+        runsProcessed += await recoverStuck(a, steps, false);
+      } catch (error) {
+        console.error("[automations-engine] Erro ao encerrar execuções paradas de automação desligada:", a.nome, error);
+      }
+      continue;
+    }
     if (steps.length === 0) continue;
     // Isolado por automação: uma falha aqui (ex. segmento grande demais pra uma consulta) não
     // pode travar o tick inteiro e impedir as automações seguintes de avançar etapa.
     try {
       automationsProcessed++;
       runsProcessed += await cleanupLifecycleRuns(a);
+      runsProcessed += await recoverStuck(a, steps, true);
       runsProcessed += await enrollNewCustomers(a, steps);
       runsProcessed += await processDueRuns(a, steps);
       await supabaseAdmin
@@ -1390,14 +1451,20 @@ export async function handleAutomationQueueResult(params: {
   customerId: string;
   outcome: "sent" | "retry" | "failed";
   error?: string | null;
+  /** Evento do destinatário (pedido, carrinho, cupom): separa duas execuções da mesma cliente na mesma campanha. */
+  eventKey?: string | null;
 }): Promise<"advanced" | "waiting" | "failed" | "ignored"> {
   const supabaseAdmin = await admin();
-  const { data: run } = await (supabaseAdmin.from("whatsapp_automation_runs") as any)
+  // Não usar maybeSingle aqui: com duas execuções da mesma cliente aguardando, ele devolve erro e o
+  // resultado do envio era descartado — as duas ficavam paradas para sempre.
+  const { data: waitingRuns } = await (supabaseAdmin.from("whatsapp_automation_runs") as any)
     .select("*")
     .eq("campaign_id", params.campaignId)
     .eq("customer_id", params.customerId)
     .eq("status", "waiting_send")
-    .maybeSingle();
+    .order("updated_at", { ascending: true })
+    .limit(20);
+  const run = pickWaitingRun((waitingRuns ?? []) as any[], params.eventKey);
   if (!run) return "ignored";
 
   const action = automationDeliveryAction(params.outcome);

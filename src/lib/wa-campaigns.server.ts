@@ -55,6 +55,8 @@ export type RecipientRow = {
   customer_id: string | null;
   name: string | null;
   phone: string;
+  /** Evento da automação (pedido, carrinho, cupom) a que este envio pertence; "" em campanhas comuns. */
+  event_key?: string | null;
   params: string[] | null;
   status: RecipientStatus;
   wa_message_id: string | null;
@@ -777,11 +779,11 @@ export async function processWhatsappQueueBatch(options?: {
   }
 
   const gate = createRateGate(throughput.ratePerSec);
-  type AutomationEvent = { campaignId: string; customerId: string; outcome: "sent" | "retry" | "failed"; error: string | null };
+  type AutomationEvent = { campaignId: string; customerId: string; outcome: "sent" | "retry" | "failed"; error: string | null; eventKey: string };
   const automationEvents: AutomationEvent[] = [];
   const queueAutomation = (campaign: CampaignRow, recipient: RecipientRow, outcome: AutomationEvent["outcome"], error: string | null) => {
     if (automationQueueHandler && campaign.origin === "automacao" && recipient.customer_id && !isRecoveryCampaign(campaign)) {
-      automationEvents.push({ campaignId: campaign.id, customerId: recipient.customer_id, outcome, error });
+      automationEvents.push({ campaignId: campaign.id, customerId: recipient.customer_id, outcome, error, eventKey: recipient.event_key ?? "" });
     }
   };
 

@@ -171,11 +171,24 @@ export async function loadAutomationContextsForCampaign(
   campaignId: string,
 ): Promise<Map<string, AutomationEventContext>> {
   const db = await admin();
-  const { data, error } = await db
+  // A campanha de uma etapa é reaproveitada para sempre, então ela acumula milhares de execuções.
+  // Só interessam as que estão sendo enfileiradas agora ("waiting_send", marcadas logo antes do
+  // enfileiramento). Ler todas trazia só as primeiras 1.000 e, para quem tem dois pedidos/carrinhos,
+  // podia pegar o evento antigo: a mensagem do evento novo não entrava na fila.
+  // Em ordem de atualização, a execução mais recente de cada cliente fica por último e prevalece.
+  const waiting = await db
     .from("whatsapp_automation_runs")
     .select("customer_id, event_context")
-    .eq("campaign_id", campaignId);
-  if (error) throw new Error(`Erro ao carregar contexto congelado da automação: ${error.message}`);
+    .eq("campaign_id", campaignId)
+    .eq("status", "waiting_send")
+    .order("updated_at", { ascending: true });
+  if (waiting.error) throw new Error(`Erro ao carregar contexto congelado da automação: ${waiting.error.message}`);
+  let data = waiting.data;
+  if (!data?.length) {
+    const all = await db.from("whatsapp_automation_runs").select("customer_id, event_context").eq("campaign_id", campaignId);
+    if (all.error) throw new Error(`Erro ao carregar contexto congelado da automação: ${all.error.message}`);
+    data = all.data;
+  }
 
   const result = new Map<string, AutomationEventContext>();
   for (const row of data ?? []) {

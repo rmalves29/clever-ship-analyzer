@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AfiliadasRouteImport } from './routes/afiliadas'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as CampanhasWhatsappRouteImport } from './routes/campanhas-whatsapp'
+import { Route as CarrinhoAbandonadoRouteImport } from './routes/carrinho-abandonado'
 import { Route as CashbackRouteImport } from './routes/cashback'
 import { Route as ConfiguracoesRouteImport } from './routes/configuracoes'
 import { Route as DevMuiSpikeRouteImport } from './routes/dev-mui-spike'
@@ -68,6 +69,11 @@ const AuthRoute = AuthRouteImport.update({
 const CampanhasWhatsappRoute = CampanhasWhatsappRouteImport.update({
   id: '/campanhas-whatsapp',
   path: '/campanhas-whatsapp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CarrinhoAbandonadoRoute = CarrinhoAbandonadoRouteImport.update({
+  id: '/carrinho-abandonado',
+  path: '/carrinho-abandonado',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CashbackRoute = CashbackRouteImport.update({
@@ -258,6 +264,7 @@ export interface FileRoutesByFullPath {
   '/afiliadas': typeof AfiliadasRoute
   '/auth': typeof AuthRoute
   '/campanhas-whatsapp': typeof CampanhasWhatsappRoute
+  '/carrinho-abandonado': typeof CarrinhoAbandonadoRoute
   '/cashback': typeof CashbackRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/dev-mui-spike': typeof DevMuiSpikeRoute
@@ -299,6 +306,7 @@ export interface FileRoutesByTo {
   '/afiliadas': typeof AfiliadasRoute
   '/auth': typeof AuthRoute
   '/campanhas-whatsapp': typeof CampanhasWhatsappRoute
+  '/carrinho-abandonado': typeof CarrinhoAbandonadoRoute
   '/cashback': typeof CashbackRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/dev-mui-spike': typeof DevMuiSpikeRoute
@@ -342,6 +350,7 @@ export interface FileRoutesById {
   '/afiliadas': typeof AfiliadasRoute
   '/auth': typeof AuthRoute
   '/campanhas-whatsapp': typeof CampanhasWhatsappRoute
+  '/carrinho-abandonado': typeof CarrinhoAbandonadoRoute
   '/cashback': typeof CashbackRoute
   '/configuracoes': typeof ConfiguracoesRoute
   '/dev-mui-spike': typeof DevMuiSpikeRoute
@@ -386,6 +395,7 @@ export interface FileRouteTypes {
     | '/afiliadas'
     | '/auth'
     | '/campanhas-whatsapp'
+    | '/carrinho-abandonado'
     | '/cashback'
     | '/configuracoes'
     | '/dev-mui-spike'
@@ -427,6 +437,7 @@ export interface FileRouteTypes {
     | '/afiliadas'
     | '/auth'
     | '/campanhas-whatsapp'
+    | '/carrinho-abandonado'
     | '/cashback'
     | '/configuracoes'
     | '/dev-mui-spike'
@@ -469,6 +480,7 @@ export interface FileRouteTypes {
     | '/afiliadas'
     | '/auth'
     | '/campanhas-whatsapp'
+    | '/carrinho-abandonado'
     | '/cashback'
     | '/configuracoes'
     | '/dev-mui-spike'
@@ -512,6 +524,7 @@ export interface RootRouteChildren {
   AfiliadasRoute: typeof AfiliadasRoute
   AuthRoute: typeof AuthRoute
   CampanhasWhatsappRoute: typeof CampanhasWhatsappRoute
+  CarrinhoAbandonadoRoute: typeof CarrinhoAbandonadoRoute
   CashbackRoute: typeof CashbackRoute
   ConfiguracoesRoute: typeof ConfiguracoesRoute
   DevMuiSpikeRoute: typeof DevMuiSpikeRoute
@@ -570,6 +583,13 @@ declare module '@tanstack/react-router' {
       path: '/campanhas-whatsapp'
       fullPath: '/campanhas-whatsapp'
       preLoaderRoute: typeof CampanhasWhatsappRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/carrinho-abandonado': {
+      id: '/carrinho-abandonado'
+      path: '/carrinho-abandonado'
+      fullPath: '/carrinho-abandonado'
+      preLoaderRoute: typeof CarrinhoAbandonadoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cashback': {
@@ -857,6 +877,7 @@ const rootRouteChildren: RootRouteChildren = {
   AfiliadasRoute: AfiliadasRoute,
   AuthRoute: AuthRoute,
   CampanhasWhatsappRoute: CampanhasWhatsappRoute,
+  CarrinhoAbandonadoRoute: CarrinhoAbandonadoRoute,
   CashbackRoute: CashbackRoute,
   ConfiguracoesRoute: ConfiguracoesRoute,
   DevMuiSpikeRoute: DevMuiSpikeRoute,

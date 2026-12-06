@@ -16,6 +16,7 @@ import {
   Coins,
   ClipboardList,
   Handshake,
+  ShoppingCart,
 } from "lucide-react";
 import Box from "@mui/material/Box";
 import Drawer from "@mui/material/Drawer";
@@ -56,6 +57,7 @@ type NavItem = {
     | "/popups"
     | "/cashback"
     | "/afiliadas"
+    | "/carrinho-abandonado"
     | "/ga4"
     | "/pesquisas"
     | "/landing-pages";
@@ -132,6 +134,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Ferramentas",
     items: [
+      { label: "Carrinho abandonado", to: "/carrinho-abandonado", icon: ShoppingCart },
       { label: "Cashback", to: "/cashback", icon: Coins },
       { label: "Afiliadas", to: "/afiliadas", icon: Handshake },
       { label: "Google Analytics", to: "/ga4", icon: BarChart3 },

@@ -85,8 +85,10 @@ function CarrinhoAbandonado() {
     queryFn: () => report({ data: { since: since as string, before: before as string } }),
     enabled: valid,
     staleTime: 5 * 60_000,
-    // Relatório pesado: se falhar com o banco ocupado, repetir sozinho só aumenta a carga.
-    retry: false,
+    // Com o banco ocupado a 1ª leitura pode estourar o tempo e a 2ª costuma passar (dados já em
+    // memória). Mais do que uma repetição só aumenta a carga.
+    retry: 1,
+    retryDelay: 1500,
     refetchOnWindowFocus: false,
   });
 
@@ -170,7 +172,11 @@ function CarrinhoAbandonado() {
       )}
       {error && (
         <Alert severity="error" sx={{ mt: 2 }}>
-          {error instanceof Error ? error.message : "Erro ao carregar os carrinhos."}
+          {error instanceof Error && /timeout/i.test(error.message)
+            ? "O banco de dados está ocupado agora e não respondeu a tempo. Tente de novo em um minuto ou escolha um período menor."
+            : error instanceof Error
+              ? error.message
+              : "Erro ao carregar os carrinhos."}
         </Alert>
       )}
       {valid && isLoading && (

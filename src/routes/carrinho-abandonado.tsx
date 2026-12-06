@@ -85,6 +85,9 @@ function CarrinhoAbandonado() {
     queryFn: () => report({ data: { since: since as string, before: before as string } }),
     enabled: valid,
     staleTime: 5 * 60_000,
+    // Relatório pesado: se falhar com o banco ocupado, repetir sozinho só aumenta a carga.
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 
   return (

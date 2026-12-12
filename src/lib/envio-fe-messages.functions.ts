@@ -2,7 +2,20 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireAppAuth } from "./app-auth";
 import { z } from "zod";
 
+/** Tipos aceitos nas mensagens seguintes da sequência. */
 const contentTypeSchema = z.enum(["text", "image", "audio", "video", "video_note", "poll"]);
+/** A primeira mensagem aceita também carrossel de produtos e mensagem com botão. */
+const mainContentTypeSchema = z.enum(["text", "image", "audio", "video", "video_note", "poll", "carousel", "button"]);
+
+const carouselCardSchema = z.object({
+  title: z.string().max(200),
+  description: z.string().max(300),
+  button_text: z.string().max(60),
+  image_url: z.string().max(2000),
+  product_url: z.string().max(2000),
+  shopify_product_id: z.string().max(120).nullable().optional(),
+});
+const carouselCardsSchema = z.array(carouselCardSchema).max(10).optional();
 
 const stepSchema = z.object({
   contentType: contentTypeSchema,
@@ -26,12 +39,13 @@ export const sendEnvioMessages = createServerFn({ method: "POST" })
   .validator((data: unknown) =>
     z
       .object({
-        contentType: contentTypeSchema,
+        contentType: mainContentTypeSchema,
         contentText: z.string().max(4096).optional(),
         mediaUrl: z.string().max(2000).optional(),
         pollOptions: z.array(z.string().max(100)).max(12).optional(),
         pollMultiple: z.boolean().optional(),
         viewOnce: z.boolean().optional(),
+        carouselCards: carouselCardsSchema,
         groupIds: z.array(z.string().uuid()).max(500).optional(),
         campaignId: z.string().uuid().optional(),
         scheduledAt: z.string().max(40).optional(),
@@ -58,12 +72,13 @@ export const updateEnvioPendingMessage = createServerFn({ method: "POST" })
     z
       .object({
         id: z.string().uuid(),
-        contentType: contentTypeSchema,
+        contentType: mainContentTypeSchema,
         contentText: z.string().max(4096).optional(),
         mediaUrl: z.string().max(2000).optional(),
         pollOptions: z.array(z.string().max(100)).max(12).optional(),
         pollMultiple: z.boolean().optional(),
         viewOnce: z.boolean().optional(),
+        carouselCards: carouselCardsSchema,
         scheduledAt: z.string().max(40).nullable().optional(),
       })
       .parse(data),
@@ -79,4 +94,12 @@ export const createEnvioMediaUpload = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { createFeMediaUpload } = await import("./envio-fe-messages.server");
     return createFeMediaUpload(data);
+  });
+
+export const searchEnvioCarouselProducts = createServerFn({ method: "POST" })
+  .middleware([requireAppAuth])
+  .validator((data: unknown) => z.object({ term: z.string().max(80) }).parse(data))
+  .handler(async ({ data }) => {
+    const { searchFeCarouselProducts } = await import("./envio-fe-messages.server");
+    return searchFeCarouselProducts(data.term);
   });

@@ -3,7 +3,9 @@
  *  `fe-process-scheduled`) são os do Cartzy, que é o motor. Nada aqui depende da tabela local `envio_messages`
  *  (essa fica só com os envios automáticos de IA do CRM). */
 
-export type FeContentType = "text" | "image" | "audio" | "video" | "video_note" | "poll";
+import { buildButtonCard, cleanCarouselCards, sanitizeProductSearchTerm, validateButtonMessage, validateCarousel, type CarouselCard, type CarouselProduct } from "./fe-carousel";
+
+export type FeContentType = "text" | "image" | "audio" | "video" | "video_note" | "poll" | "carousel" | "button";
 
 export type FeMessage = {
   id: string;
@@ -14,6 +16,8 @@ export type FeMessage = {
   media_url: string | null;
   poll_options: string[] | null;
   poll_selectable_count: number | null;
+  /** Cartões do carrossel, ou 1 cartão com o texto e o link quando é mensagem com botão. */
+  carousel_cards?: CarouselCard[] | null;
   status: "pending" | "sending" | "sent" | "failed";
   scheduled_at: string | null;
   sent_at: string | null;
@@ -30,6 +34,7 @@ export type FeScheduledMessage = {
   campaign_id: string | null;
   content_type: FeContentType;
   content_text: string | null;
+  carousel_cards?: CarouselCard[] | null;
   scheduled_at: string;
   created_at: string;
   sequence_step: number;
@@ -57,6 +62,8 @@ export type FeSendInput = {
   contentType: FeContentType;
   contentText?: string | undefined;
   mediaUrl?: string | undefined;
+  /** Carrossel: os cartões. Botão: 1 cartão com o texto do botão e o link. */
+  carouselCards?: CarouselCard[] | undefined;
   pollOptions?: string[] | undefined;
   pollMultiple?: boolean | undefined;
   viewOnce?: boolean | undefined;
@@ -87,7 +94,7 @@ export async function getFeComposerData(): Promise<FeComposerData> {
     db.from("fe_messages").select("group_id, sent_at").eq("tenant_id", tenant).not("sent_at", "is", null).order("sent_at", { ascending: false }).limit(2000),
     db
       .from("fe_messages")
-      .select("id, group_id, campaign_id, content_type, content_text, scheduled_at, created_at, sequence_step, delay_seconds")
+      .select("id, group_id, campaign_id, content_type, content_text, carousel_cards, scheduled_at, created_at, sequence_step, delay_seconds")
       .eq("tenant_id", tenant)
       .eq("status", "pending")
       .order("scheduled_at", { ascending: true })
@@ -115,10 +122,30 @@ function cleanOptions(options?: string[]): string[] {
 const VIEW_ONCE_TYPES: readonly FeContentType[] = ["image", "video", "audio"];
 const wantsViewOnce = (type: FeContentType, flag: boolean | undefined) => Boolean(flag) && VIEW_ONCE_TYPES.includes(type);
 
-function validateContent(label: string, input: { contentType: FeContentType; text?: string | undefined; mediaUrl?: string | undefined; pollOptions?: string[] | undefined; viewOnce?: boolean | undefined }): void {
+/** O que vai gravado em `carousel_cards`: os cartões do carrossel, 1 cartão para a mensagem com botão, nada nos demais tipos. */
+function cardsFor(type: FeContentType, cards: CarouselCard[] | undefined, mediaUrl: string | undefined): CarouselCard[] | null {
+  if (type === "carousel") return cleanCarouselCards(cards ?? []);
+  if (type === "button") return [buildButtonCard(cards?.[0]?.button_text ?? "", cards?.[0]?.product_url ?? "", mediaUrl)];
+  return null;
+}
+
+/** Carrossel não leva arquivo próprio (a foto é de cada cartão); os outros tipos gravam o anexo. */
+const mediaFor = (type: FeContentType, mediaUrl: string | undefined) => (type === "carousel" ? null : mediaUrl || null);
+
+function validateContent(
+  label: string,
+  input: { contentType: FeContentType; text?: string | undefined; mediaUrl?: string | undefined; pollOptions?: string[] | undefined; viewOnce?: boolean | undefined; carouselCards?: CarouselCard[] | undefined },
+): void {
   if (input.viewOnce && !VIEW_ONCE_TYPES.includes(input.contentType)) throw new Error(`${label}: visualização única vale só para imagem, vídeo e áudio.`);
   if (input.contentType === "text" && !input.text?.trim()) throw new Error(`${label}: escreva a mensagem.`);
-  if (input.contentType === "poll") {
+  if (input.contentType === "carousel") {
+    const problem = validateCarousel(input.carouselCards ?? []);
+    if (problem) throw new Error(`${label}: ${problem}.`);
+  } else if (input.contentType === "button") {
+    const card = input.carouselCards?.[0];
+    const problem = validateButtonMessage(input.text, card?.button_text, card?.product_url);
+    if (problem) throw new Error(`${label}: ${problem}.`);
+  } else if (input.contentType === "poll") {
     const opts = cleanOptions(input.pollOptions);
     if (!input.text?.trim()) throw new Error(`${label}: escreva a pergunta da enquete.`);
     if (opts.length < 2 || opts.length > 12) throw new Error(`${label}: a enquete precisa de 2 a 12 opções.`);
@@ -150,7 +177,8 @@ export async function sendFeMessages(input: FeSendInput): Promise<{ messageCount
   const db: any = await admin();
   const tenant = await tenantId();
 
-  validateContent("Mensagem", { contentType: input.contentType, text: input.contentText, mediaUrl: input.mediaUrl, pollOptions: input.pollOptions, viewOnce: input.viewOnce });
+  validateContent("Mensagem", { contentType: input.contentType, text: input.contentText, mediaUrl: input.mediaUrl, pollOptions: input.pollOptions, viewOnce: input.viewOnce, carouselCards: input.carouselCards });
+  const cards = cardsFor(input.contentType, input.carouselCards, input.mediaUrl);
   const extraSteps = input.extraSteps ?? [];
   extraSteps.forEach((step, i) => validateContent(`Mensagem ${i + 2}`, step));
 
@@ -188,7 +216,8 @@ export async function sendFeMessages(input: FeSendInput): Promise<{ messageCount
     campaign_id: input.campaignId ?? null,
     content_type: input.contentType,
     content_text: input.contentText || null,
-    media_url: input.mediaUrl || null,
+    media_url: mediaFor(input.contentType, input.mediaUrl),
+    carousel_cards: cards,
     view_once: wantsViewOnce(input.contentType, input.viewOnce),
     poll_options: input.contentType === "poll" ? cleanOptions(input.pollOptions) : null,
     poll_selectable_count: input.contentType === "poll" ? pollCount(input.pollOptions, input.pollMultiple) : null,
@@ -238,9 +267,10 @@ export async function sendFeMessages(input: FeSendInput): Promise<{ messageCount
       group_ids: targetGroupIds,
       content_type: input.contentType,
       content_text: input.contentText,
-      media_url: input.mediaUrl,
+      media_url: mediaFor(input.contentType, input.mediaUrl) ?? undefined,
       poll_options: input.contentType === "poll" ? cleanOptions(input.pollOptions) : undefined,
       poll_selectable_count: input.contentType === "poll" ? pollCount(input.pollOptions, input.pollMultiple) : undefined,
+      carousel_cards: cards ?? undefined,
       mention_all: false,
       message_ids: targetGroupIds.map((groupId) => insertedRows.find((m) => m.group_id === groupId)?.id),
       async: true,
@@ -283,9 +313,10 @@ export async function updateFePendingMessage(input: {
   pollOptions?: string[] | undefined;
   pollMultiple?: boolean | undefined;
   viewOnce?: boolean | undefined;
+  carouselCards?: CarouselCard[] | undefined;
   scheduledAt?: string | null | undefined;
 }): Promise<{ updated: boolean }> {
-  validateContent("Mensagem", { contentType: input.contentType, text: input.contentText, mediaUrl: input.mediaUrl, pollOptions: input.pollOptions, viewOnce: input.viewOnce });
+  validateContent("Mensagem", { contentType: input.contentType, text: input.contentText, mediaUrl: input.mediaUrl, pollOptions: input.pollOptions, viewOnce: input.viewOnce, carouselCards: input.carouselCards });
   const db: any = await admin();
   const tenant = await tenantId();
   const { data, error } = await db
@@ -293,7 +324,8 @@ export async function updateFePendingMessage(input: {
     .update({
       content_type: input.contentType,
       content_text: input.contentText || null,
-      media_url: input.mediaUrl || null,
+      media_url: mediaFor(input.contentType, input.mediaUrl),
+      carousel_cards: cardsFor(input.contentType, input.carouselCards, input.mediaUrl),
       view_once: wantsViewOnce(input.contentType, input.viewOnce),
       poll_options: input.contentType === "poll" ? cleanOptions(input.pollOptions) : null,
       poll_selectable_count: input.contentType === "poll" ? (input.pollMultiple ? cleanOptions(input.pollOptions).length : 1) : null,
@@ -320,4 +352,49 @@ export async function createFeMediaUpload(input: { fileName: string; size: numbe
   if (error || !data) throw new Error(error?.message ?? "Não consegui preparar o envio do arquivo.");
   const { data: pub } = db.storage.from("product-images").getPublicUrl(path);
   return { signedUrl: data.signedUrl as string, publicUrl: pub.publicUrl as string };
+}
+
+/** Consulta de produtos do carrossel. A foto principal mudou de nome na Shopify (featuredImage -> featuredMedia);
+ *  `imageField` deixa trocar o trecho sem repetir a consulta. */
+const carouselProductsQuery = (imageField: string) => `query carouselProducts($first: Int!, $query: String!, $sortKey: ProductSortKeys!, $reverse: Boolean!) {
+  products(first: $first, query: $query, sortKey: $sortKey, reverse: $reverse) {
+    nodes {
+      id
+      title
+      onlineStoreUrl
+      totalInventory
+      ${imageField}
+      priceRangeV2 { minVariantPrice { amount } }
+    }
+  }
+}`;
+const CAROUSEL_IMAGE_SIZE = "url(transform: { maxWidth: 1000 })";
+
+/** Produtos ativos e publicados no site (Shopify) para montar os cartões do carrossel: já vêm com foto, preço e o
+ *  link da página. Sem busca, lista os cadastros mais novos. */
+export async function searchFeCarouselProducts(term: string): Promise<CarouselProduct[]> {
+  const { shopifyGraphQL } = await import("./shopify.server");
+  const safe = sanitizeProductSearchTerm(term);
+  const variables = { first: 30, query: ["status:active", safe].filter(Boolean).join(" "), sortKey: safe ? "RELEVANCE" : "CREATED_AT", reverse: !safe };
+  let data: any;
+  try {
+    data = await shopifyGraphQL(carouselProductsQuery(`featuredMedia { preview { image { ${CAROUSEL_IMAGE_SIZE} } } }`), variables);
+  } catch (error) {
+    // Versão da API que ainda não conhece featuredMedia: usa o campo antigo da foto.
+    if (!/featuredMedia/i.test(String((error as Error)?.message ?? error))) throw error;
+    data = await shopifyGraphQL(carouselProductsQuery(`featuredImage { ${CAROUSEL_IMAGE_SIZE} }`), variables);
+  }
+  return ((data?.products?.nodes ?? []) as any[])
+    .filter((node) => node?.id && node.onlineStoreUrl)
+    .map((node) => {
+      const price = Number(node.priceRangeV2?.minVariantPrice?.amount);
+      return {
+        id: String(node.id),
+        title: String(node.title ?? ""),
+        price: Number.isFinite(price) && price > 0 ? price : null,
+        imageUrl: node.featuredMedia?.preview?.image?.url ?? node.featuredImage?.url ?? null,
+        productUrl: String(node.onlineStoreUrl),
+        totalInventory: typeof node.totalInventory === "number" ? node.totalInventory : null,
+      };
+    });
 }

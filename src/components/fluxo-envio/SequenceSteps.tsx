@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { BarChart3, Circle, FileText, Image as ImageIcon, Loader2, Music, Plus, Trash2, Upload, Video, X } from "lucide-react";
+import { BarChart3, Circle, FileText, GalleryHorizontal, Image as ImageIcon, Loader2, MousePointerClick, Music, Plus, Trash2, Upload, Video, X } from "lucide-react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -16,6 +16,8 @@ import { createEnvioMediaUpload } from "@/lib/envio-fe-messages.functions";
 import { checkVideoNoteFile } from "@/lib/video-note-check";
 
 export type StepType = "text" | "image" | "audio" | "video" | "video_note" | "poll";
+/** A primeira mensagem aceita também carrossel de produtos e mensagem com botão (as seguintes, não). */
+export type ComposerType = StepType | "carousel" | "button";
 
 export interface SeqStep {
   key: string;
@@ -35,7 +37,7 @@ export interface SeqStep {
 export const MAX_EXTRA_STEPS = 4;
 
 /** Tipos que aceitam visualização única no WhatsApp. */
-export const canViewOnce = (t: StepType) => t === "image" || t === "video" || t === "audio";
+export const canViewOnce = (t: ComposerType) => t === "image" || t === "video" || t === "audio";
 
 export const VIEW_ONCE_UNAVAILABLE_HINT = "Indisponível para este tipo: o WhatsApp só permite visualização única em imagem, vídeo e áudio.";
 
@@ -83,9 +85,12 @@ export const TYPE_LABELS: Record<StepType, string> = {
   video_note: "Vídeo redondo",
   poll: "Enquete",
 };
-export const ACCEPT: Partial<Record<StepType, string>> = { image: "image/*", audio: "audio/*", video: "video/*", video_note: "video/*" };
+export const COMPOSER_TYPE_LABELS: Record<ComposerType, string> = { ...TYPE_LABELS, carousel: "Carrossel", button: "Botão" };
+export const ACCEPT: Partial<Record<ComposerType, string>> = { image: "image/*", audio: "audio/*", video: "video/*", video_note: "video/*", button: "image/*" };
 
-export function TypeIcon({ type, size = 15 }: { type: StepType; size?: number }) {
+export function TypeIcon({ type, size = 15 }: { type: ComposerType; size?: number }) {
+  if (type === "carousel") return <GalleryHorizontal size={size} />;
+  if (type === "button") return <MousePointerClick size={size} />;
   if (type === "text") return <FileText size={size} />;
   if (type === "image") return <ImageIcon size={size} />;
   if (type === "audio") return <Music size={size} />;

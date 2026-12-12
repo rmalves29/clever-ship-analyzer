@@ -29,7 +29,9 @@ import {
 } from "@/lib/envio-fe-messages.functions";
 import { listRecentEnvioMessages, submitMessageFeedback, getRecentMessageFeedback } from "@/lib/envio-messages.functions";
 import { checkVideoNoteFile } from "@/lib/video-note-check";
-import { SequenceSteps, TypeIcon, TYPE_LABELS, ACCEPT, canViewOnce, VIEW_ONCE_HINT, VIEW_ONCE_UNAVAILABLE_HINT, uploadEnvioFile, cleanStepPoll, stepDelaySeconds, validateStep, type SeqStep, type StepType } from "./SequenceSteps";
+import { BUTTON_DEFAULT_TEXT, BUTTON_TEXT_MAX, BUTTON_TEXT_SUGGESTIONS, buildButtonCard, cleanCarouselCards, parseCarouselCards, validateButtonMessage, validateCarousel, type CarouselCard } from "@/lib/fe-carousel";
+import { CarouselCardsEditor } from "./CarouselCardsEditor";
+import { SequenceSteps, TypeIcon, COMPOSER_TYPE_LABELS, ACCEPT, canViewOnce, VIEW_ONCE_HINT, VIEW_ONCE_UNAVAILABLE_HINT, uploadEnvioFile, cleanStepPoll, stepDelaySeconds, validateStep, type SeqStep, type ComposerType } from "./SequenceSteps";
 
 const STATUS_LABEL: Record<string, string> = { pending: "Agendada", sending: "Enviando", sent: "Enviada", failed: "Falhou" };
 const STATUS_COLOR: Record<string, ChipProps["color"]> = { pending: "warning", sending: "primary", sent: "success", failed: "error" };
@@ -63,8 +65,12 @@ export function MessageComposer() {
   const messages = data?.messages ?? [];
   const scheduledMsgs = data?.scheduled ?? [];
 
-  const [contentType, setContentType] = useState<StepType>("text");
+  const [contentType, setContentType] = useState<ComposerType>("text");
   const [contentText, setContentText] = useState("");
+  const [carouselCards, setCarouselCards] = useState<CarouselCard[]>([]);
+  // Mensagem com botão: texto do botão escrito na hora + link
+  const [buttonText, setButtonText] = useState<string>(BUTTON_DEFAULT_TEXT);
+  const [buttonUrl, setButtonUrl] = useState("");
   const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
   const [pollMultiple, setPollMultiple] = useState(false);
   const [viewOnce, setViewOnce] = useState(false);
@@ -97,6 +103,12 @@ export function MessageComposer() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
   const cleanPoll = () => pollOptions.map((o) => o.trim()).filter(Boolean);
+  const resetButton = () => {
+    setButtonText(BUTTON_DEFAULT_TEXT);
+    setButtonUrl("");
+  };
+  /** O que vai para o servidor em `carouselCards`: os cartões do carrossel, ou 1 cartão com o texto e o link do botão. */
+  const cardsPayload = () => (contentType === "carousel" ? { carouselCards: cleanCarouselCards(carouselCards) } : contentType === "button" ? { carouselCards: [buildButtonCard(buttonText, buttonUrl, mediaUrl)] } : {});
 
   const validatePoll = (): boolean => {
     const opts = cleanPoll();
@@ -110,6 +122,25 @@ export function MessageComposer() {
     }
     if (new Set(opts.map((o) => o.toLowerCase())).size !== opts.length) {
       toast.error("Há opções repetidas na enquete");
+      return false;
+    }
+    return true;
+  };
+
+  /** Confere a mensagem principal conforme o tipo; avisa o que falta e devolve false se não der para enviar. */
+  const validateMain = (): boolean => {
+    if (contentType === "text" && !contentText.trim()) {
+      toast.error("Escreva uma mensagem");
+      return false;
+    }
+    if (contentType === "poll") return validatePoll();
+    if (contentType === "carousel" || contentType === "button") {
+      const problem = contentType === "carousel" ? validateCarousel(carouselCards) : validateButtonMessage(contentText, buttonText, buttonUrl);
+      if (problem) toast.error(problem);
+      return !problem;
+    }
+    if (contentType !== "text" && !mediaUrl) {
+      toast.error("Anexe um arquivo para enviar");
       return false;
     }
     return true;
@@ -145,9 +176,10 @@ export function MessageComposer() {
         data: {
           contentType,
           contentText: contentText || undefined,
-          mediaUrl: mediaUrl || undefined,
+          mediaUrl: contentType === "carousel" ? undefined : mediaUrl || undefined,
           ...(contentType === "poll" ? { pollOptions: cleanPoll(), pollMultiple } : {}),
           ...(canViewOnce(contentType) && viewOnce ? { viewOnce: true } : {}),
+          ...cardsPayload(),
           ...(targetType === "campaign" ? { campaignId: selectedCampaignId } : { groupIds: selectedGroupIds }),
           ...(scheduledIso ? { scheduledAt: scheduledIso } : {}),
           extraSteps: extraSteps.map((st) => ({
@@ -169,6 +201,8 @@ export function MessageComposer() {
       setContentText("");
       setViewOnce(false);
       resetPoll();
+      setCarouselCards([]);
+      resetButton();
       clearMedia();
       setSelectedGroupIds([]);
       invalidate();
@@ -182,12 +216,7 @@ export function MessageComposer() {
   const handleSend = () => {
     // Trava imediata contra clique duplo (o estado do botão demora um render para refletir)
     if (sendingRef.current) return;
-    if (contentType === "text" && !contentText.trim()) return void toast.error("Escreva uma mensagem");
-    if (contentType === "poll") {
-      if (!validatePoll()) return;
-    } else if (contentType !== "text" && !mediaUrl) {
-      return void toast.error("Anexe um arquivo para enviar");
-    }
+    if (!validateMain()) return;
     for (let i = 0; i < extraSteps.length; i++) {
       const err = validateStep(extraSteps[i]!, i);
       if (err) return void toast.error(err);
@@ -224,6 +253,12 @@ export function MessageComposer() {
       setPollOptions(opts.length >= 2 ? opts : ["", ""]);
       setPollMultiple((m.poll_selectable_count ?? 1) > 1);
     } else resetPoll();
+    const savedCards = parseCarouselCards(m.carousel_cards);
+    setCarouselCards(m.content_type === "carousel" ? savedCards : []);
+    if (m.content_type === "button") {
+      setButtonText(savedCards[0]?.button_text || BUTTON_DEFAULT_TEXT);
+      setButtonUrl(savedCards[0]?.product_url || "");
+    } else resetButton();
     setSendMode(m.scheduled_at ? "scheduled" : "instant");
     if (m.scheduled_at) {
       const d = new Date(m.scheduled_at);
@@ -237,6 +272,8 @@ export function MessageComposer() {
     setContentText("");
     setViewOnce(false);
     resetPoll();
+    setCarouselCards([]);
+    resetButton();
     clearMedia();
   };
 
@@ -247,9 +284,10 @@ export function MessageComposer() {
           id: editingId!,
           contentType,
           contentText: contentText || undefined,
-          mediaUrl: mediaUrl || undefined,
+          mediaUrl: contentType === "carousel" ? undefined : mediaUrl || undefined,
           ...(contentType === "poll" ? { pollOptions: cleanPoll(), pollMultiple } : {}),
           ...(canViewOnce(contentType) && viewOnce ? { viewOnce: true } : {}),
+          ...cardsPayload(),
           scheduledAt: sendMode === "scheduled" && scheduledAt ? new Date(scheduledAt).toISOString() : null,
         },
       }),
@@ -264,10 +302,12 @@ export function MessageComposer() {
 
   // Agrupa agendados iguais (mesmo horário, texto e campanha) para cancelar um lote de uma vez.
   const scheduledBatches = useMemo(() => {
-    const map = new Map<string, { key: string; scheduled_at: string; text: string; type: StepType; step: number; delay: number; ids: string[]; groupIds: string[] }>();
+    const map = new Map<string, { key: string; scheduled_at: string; text: string; type: ComposerType; step: number; delay: number; ids: string[]; groupIds: string[]; cards: CarouselCard[] }>();
     for (const m of scheduledMsgs) {
-      const key = [m.scheduled_at, m.campaign_id || "", m.content_type, m.sequence_step || 1, (m.content_text || "").slice(0, 80)].join("|");
-      const b = map.get(key) ?? { key, scheduled_at: m.scheduled_at, text: m.content_text || "", type: m.content_type as StepType, step: m.sequence_step || 1, delay: m.delay_seconds || 0, ids: [], groupIds: [] };
+      // Os cartões entram na chave para não juntar, no mesmo lote, carrosséis diferentes agendados para a mesma hora.
+      const cards = parseCarouselCards(m.carousel_cards);
+      const key = [m.scheduled_at, m.campaign_id || "", m.content_type, m.sequence_step || 1, (m.content_text || "").slice(0, 80), cards.length ? JSON.stringify(cards) : ""].join("|");
+      const b = map.get(key) ?? { key, scheduled_at: m.scheduled_at, text: m.content_text || "", type: m.content_type as ComposerType, step: m.sequence_step || 1, delay: m.delay_seconds || 0, ids: [], groupIds: [], cards };
       b.ids.push(m.id);
       if (m.group_id) b.groupIds.push(m.group_id);
       map.set(key, b);
@@ -328,7 +368,7 @@ export function MessageComposer() {
                   Tipo de conteúdo
                 </Typography>
                 <Stack direction="row" spacing={0.75} sx={{ flexWrap: "wrap", rowGap: 0.75 }}>
-                  {(Object.keys(TYPE_LABELS) as StepType[]).map((t) => (
+                  {(Object.keys(COMPOSER_TYPE_LABELS) as ComposerType[]).map((t) => (
                     <Button
                       key={t}
                       size="small"
@@ -340,23 +380,82 @@ export function MessageComposer() {
                         clearMedia();
                       }}
                     >
-                      {TYPE_LABELS[t]}
+                      {COMPOSER_TYPE_LABELS[t]}
                     </Button>
                   ))}
                 </Stack>
+                {(contentType === "carousel" || contentType === "button") && (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>
+                    {contentType === "carousel"
+                      ? "Carrossel: vários produtos lado a lado, cada um com foto, texto e um botão que abre a página do produto."
+                      : "Botão: uma mensagem com um botão de link e o texto que você quiser. A foto é opcional."}
+                  </Typography>
+                )}
               </Box>
 
               <TextField
                 fullWidth
                 size="small"
                 multiline
-                minRows={contentType === "poll" ? 2 : 4}
-                label={contentType === "poll" ? "Pergunta da enquete" : "Mensagem"}
+                minRows={contentType === "poll" || contentType === "carousel" ? 2 : 4}
+                label={contentType === "poll" ? "Pergunta da enquete" : contentType === "carousel" ? "Texto antes do carrossel (opcional)" : "Mensagem"}
                 slotProps={{ inputLabel: { shrink: true } }}
-                placeholder={contentType === "poll" ? "Ex: Qual coleção você quer ver na live?" : "Digite sua mensagem..."}
+                placeholder={contentType === "poll" ? "Ex: Qual coleção você quer ver na live?" : contentType === "carousel" ? "Ex: Confira as novidades de hoje" : "Digite sua mensagem..."}
                 value={contentText}
                 onChange={(e) => setContentText(e.target.value)}
               />
+
+              {contentType === "button" && (
+                <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 1.5 }}>
+                  <Stack spacing={1.5}>
+                    <Box>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Texto do botão"
+                        placeholder="Ex.: Quero o meu, Garantir agora, Comprar"
+                        value={buttonText}
+                        helperText={`${buttonText.trim().length}/${BUTTON_TEXT_MAX}`}
+                        slotProps={{ inputLabel: { shrink: true }, htmlInput: { maxLength: BUTTON_TEXT_MAX }, formHelperText: { sx: { textAlign: "right", mr: 0 } } }}
+                        onChange={(e) => setButtonText(e.target.value)}
+                      />
+                      <Stack direction="row" spacing={0.5} sx={{ flexWrap: "wrap", rowGap: 0.5 }}>
+                        {BUTTON_TEXT_SUGGESTIONS.map((s) => (
+                          <Chip key={s} size="small" label={s} variant={buttonText === s ? "filled" : "outlined"} onClick={() => setButtonText(s)} />
+                        ))}
+                      </Stack>
+                    </Box>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      label="Link do botão"
+                      placeholder="https://maniadmulher.com/..."
+                      value={buttonUrl}
+                      slotProps={{ inputLabel: { shrink: true }, htmlInput: { inputMode: "url" } }}
+                      onChange={(e) => setButtonUrl(e.target.value)}
+                    />
+                    <Box>
+                      <Typography variant="caption" color="text.secondary">
+                        Prévia
+                      </Typography>
+                      <Box sx={{ mt: 0.5, maxWidth: 300, borderRadius: 2, bgcolor: "#dcf8c6", color: "#111b21", p: 1, boxShadow: 1 }}>
+                        {mediaUrl && <img src={mediaUrl} alt="" style={{ display: "block", width: "100%", maxHeight: 160, objectFit: "cover", borderRadius: 6, marginBottom: 6 }} />}
+                        <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", wordBreak: "break-word", color: "inherit" }}>
+                          {contentText || "Sua mensagem aparece aqui"}
+                        </Typography>
+                        <Typography variant="body2" sx={{ mt: 1, pt: 0.75, borderTop: "1px solid rgba(0,0,0,0.12)", textAlign: "center", fontWeight: 600, color: "#027eb5" }}>
+                          ↗ {buttonText.trim() || "Texto do botão"}
+                        </Typography>
+                      </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                        Em alguns aparelhos e no WhatsApp Web o botão não aparece em grupos; por isso o link também vai no fim do texto.
+                      </Typography>
+                    </Box>
+                  </Stack>
+                </Box>
+              )}
+
+              {contentType === "carousel" && <CarouselCardsEditor cards={carouselCards} onChange={setCarouselCards} />}
 
               {contentType === "poll" && (
                 <Stack spacing={1}>
@@ -380,10 +479,10 @@ export function MessageComposer() {
                 </Stack>
               )}
 
-              {contentType !== "text" && contentType !== "poll" && (
+              {contentType !== "text" && contentType !== "poll" && contentType !== "carousel" && (
                 <Box>
                   <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>
-                    {contentType === "image" ? "Imagem" : contentType === "audio" ? "Áudio" : contentType === "video_note" ? "Vídeo (será enviado redondo)" : "Vídeo"}
+                    {contentType === "button" ? "Imagem (opcional)" : contentType === "image" ? "Imagem" : contentType === "audio" ? "Áudio" : contentType === "video_note" ? "Vídeo (será enviado redondo)" : "Vídeo"}
                   </Typography>
                   <input
                     ref={fileInputRef}
@@ -412,7 +511,7 @@ export function MessageComposer() {
                     </Stack>
                   ) : (
                     <Button fullWidth variant="outline" startIcon={<Upload size={15} />} onClick={() => fileInputRef.current?.click()}>
-                      Selecionar {contentType === "image" ? "imagem" : contentType === "audio" ? "áudio" : "vídeo"}
+                      Selecionar {contentType === "image" || contentType === "button" ? "imagem" : contentType === "audio" ? "áudio" : "vídeo"}
                     </Button>
                   )}
                 </Box>
@@ -524,7 +623,7 @@ export function MessageComposer() {
 
               {editingId ? (
                 <Stack direction="row" spacing={1}>
-                  <Button fullWidth variant="contained" startIcon={saveEditMut.isPending ? <Loader2 size={15} className="animate-spin" /> : <Pencil size={15} />} disabled={busy} onClick={() => (contentType === "poll" && !validatePoll() ? undefined : saveEditMut.mutate())}>
+                  <Button fullWidth variant="contained" startIcon={saveEditMut.isPending ? <Loader2 size={15} className="animate-spin" /> : <Pencil size={15} />} disabled={busy} onClick={() => (validateMain() ? saveEditMut.mutate() : undefined)}>
                     Salvar edição
                   </Button>
                   <Button variant="outline" onClick={stopEdit}>
@@ -575,6 +674,8 @@ export function MessageComposer() {
                         <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap", rowGap: 0.5, mb: 0.5 }}>
                           <TypeIcon type={b.type} />
                           <Chip size="small" color="warning" label="Agendada" />
+                          {b.type === "carousel" && <Chip size="small" variant="outlined" label={`Carrossel · ${b.cards.length} cartões`} />}
+                          {b.type === "button" && b.cards[0] && <Chip size="small" variant="outlined" label={`Botão: ${b.cards[0].button_text}`} />}
                           {b.step > 1 && <Chip size="small" variant="outlined" label={`Mensagem ${b.step} · ${b.delay >= 60 && b.delay % 60 === 0 ? `${b.delay / 60} min` : `${b.delay} s`} depois da anterior`} />}
                           <Typography variant="caption" color="text.secondary">
                             <Clock size={12} style={{ display: "inline", marginRight: 4 }} />
@@ -632,9 +733,11 @@ export function MessageComposer() {
                   {messages.map((m) => (
                     <Box key={m.id} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 1.25 }}>
                       <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
-                        <TypeIcon type={m.content_type as StepType} />
+                        <TypeIcon type={m.content_type as ComposerType} />
                         <Chip size="small" color={STATUS_COLOR[m.status]} label={STATUS_LABEL[m.status] ?? m.status} />
                         {m.view_once && <Chip size="small" variant="outlined" label="Visualização única" />}
+                        {m.content_type === "carousel" && <Chip size="small" variant="outlined" label={`Carrossel · ${parseCarouselCards(m.carousel_cards).length} cartões`} />}
+                        {m.content_type === "button" && <Chip size="small" variant="outlined" label="Botão" />}
                         <Typography variant="caption" color="text.secondary" sx={{ ml: "auto" }}>
                           {new Date(m.created_at).toLocaleString("pt-BR")}
                         </Typography>
@@ -652,6 +755,16 @@ export function MessageComposer() {
                       {m.content_type === "poll" && Array.isArray(m.poll_options) && (
                         <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                           Opções: {m.poll_options.join(" · ")}
+                        </Typography>
+                      )}
+                      {m.content_type === "carousel" && parseCarouselCards(m.carousel_cards).length > 0 && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          Cartões: {parseCarouselCards(m.carousel_cards).map((c) => c.title).join(" · ")}
+                        </Typography>
+                      )}
+                      {m.content_type === "button" && parseCarouselCards(m.carousel_cards)[0] && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          Botão: {parseCarouselCards(m.carousel_cards)[0]!.button_text} → {parseCarouselCards(m.carousel_cards)[0]!.product_url}
                         </Typography>
                       )}
                       {m.scheduled_at && (
@@ -721,7 +834,7 @@ export function MessageComposer() {
           {viewMessage && (
             <Stack spacing={1.5}>
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                <TypeIcon type={viewMessage.content_type as StepType} />
+                <TypeIcon type={viewMessage.content_type as ComposerType} />
                 <Chip size="small" color={STATUS_COLOR[viewMessage.status]} label={STATUS_LABEL[viewMessage.status] ?? viewMessage.status} />
                 <Typography variant="caption" color="text.secondary">
                   {new Date(viewMessage.created_at).toLocaleString("pt-BR")}
@@ -756,13 +869,45 @@ export function MessageComposer() {
                   </Stack>
                 </Box>
               )}
+              {viewMessage.content_type === "carousel" && parseCarouselCards(viewMessage.carousel_cards).length > 0 && (
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Cartões do carrossel
+                  </Typography>
+                  <Stack spacing={0.75} sx={{ mt: 0.5 }}>
+                    {parseCarouselCards(viewMessage.carousel_cards).map((c, i) => (
+                      <Stack key={i} direction="row" spacing={1} sx={{ alignItems: "center", bgcolor: "action.hover", p: 1, borderRadius: 2 }}>
+                        {c.image_url && <img src={c.image_url} alt="" loading="lazy" style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 6, flexShrink: 0 }} />}
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {c.title}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {c.description} · botão “{c.button_text}” → {c.product_url}
+                          </Typography>
+                        </Box>
+                      </Stack>
+                    ))}
+                  </Stack>
+                </Box>
+              )}
+              {viewMessage.content_type === "button" && parseCarouselCards(viewMessage.carousel_cards)[0] && (
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Botão
+                  </Typography>
+                  <Typography variant="body2" sx={{ bgcolor: "action.hover", px: 1.5, py: 1, borderRadius: 2, mt: 0.5, wordBreak: "break-all" }}>
+                    {parseCarouselCards(viewMessage.carousel_cards)[0]!.button_text} → {parseCarouselCards(viewMessage.carousel_cards)[0]!.product_url}
+                  </Typography>
+                </Box>
+              )}
               {viewMessage.media_url && (
                 <Box>
                   <Typography variant="caption" color="text.secondary">
                     Mídia
                   </Typography>
                   <Box sx={{ mt: 0.5 }}>
-                    {viewMessage.content_type === "image" ? (
+                    {viewMessage.content_type === "image" || viewMessage.content_type === "button" ? (
                       <img src={viewMessage.media_url} alt="Mídia" style={{ maxHeight: 256, borderRadius: 8, objectFit: "contain" }} />
                     ) : viewMessage.content_type === "video" ? (
                       <video src={viewMessage.media_url} controls style={{ maxHeight: 256, borderRadius: 8 }} />

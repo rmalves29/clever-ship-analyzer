@@ -195,7 +195,7 @@ export function MessageComposer() {
     },
     onSuccess: (r) => {
       toast.success(
-        r.scheduled ? (r.sequence ? "Sequência agendada!" : "Mensagens agendadas!") : r.sequence ? "Sequência iniciada!" : "Mensagens enviadas!",
+        r.scheduled ? (r.sequence ? "Sequência agendada!" : "Mensagens agendadas!") : r.sequence ? "Sequência iniciada! Acompanhe no histórico." : "Envio iniciado! Acompanhe no histórico.",
       );
       setExtraSteps([]);
       setContentText("");
@@ -387,7 +387,7 @@ export function MessageComposer() {
                 {(contentType === "carousel" || contentType === "button") && (
                   <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>
                     {contentType === "carousel"
-                      ? "Carrossel: vários produtos lado a lado, cada um com foto, texto e um botão que abre a página do produto."
+                      ? "Carrossel: 1 ou mais produtos, cada um com foto, texto e um botão que abre a página do produto. Com 2 ou mais, eles saem lado a lado."
                       : "Botão: uma mensagem com um botão de link e o texto que você quiser. A foto é opcional."}
                   </Typography>
                 )}
@@ -398,7 +398,7 @@ export function MessageComposer() {
                 size="small"
                 multiline
                 minRows={contentType === "poll" || contentType === "carousel" ? 2 : 4}
-                label={contentType === "poll" ? "Pergunta da enquete" : contentType === "carousel" ? "Texto antes do carrossel (opcional)" : "Mensagem"}
+                label={contentType === "poll" ? "Pergunta da enquete" : contentType === "carousel" ? "Texto antes dos produtos (opcional)" : "Mensagem"}
                 slotProps={{ inputLabel: { shrink: true } }}
                 placeholder={contentType === "poll" ? "Ex: Qual coleção você quer ver na live?" : contentType === "carousel" ? "Ex: Confira as novidades de hoje" : "Digite sua mensagem..."}
                 value={contentText}

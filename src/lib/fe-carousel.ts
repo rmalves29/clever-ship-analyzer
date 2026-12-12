@@ -2,7 +2,9 @@
 // Mesmo formato do Cartzy: fica salvo em fe_messages.carousel_cards e é enviado pela função fe-send-message de lá.
 // Qualquer mudança de limite aqui precisa bater com o Cartzy (src/lib/fe-carousel.ts e fe-send-message).
 
-export const CAROUSEL_MIN_CARDS = 2;
+/** A loja pode mandar 1 produto só; o carrossel de verdade do WhatsApp começa em 2 cartões (ver singleProductMessage). */
+export const CAROUSEL_MIN_CARDS = 1;
+export const CAROUSEL_SIDE_BY_SIDE_MIN = 2;
 export const CAROUSEL_MAX_CARDS = 10;
 export const CAROUSEL_LIMITS = { title: 60, description: 100, button_text: 20 } as const;
 export const CAROUSEL_DEFAULT_BUTTON = "Comprar";
@@ -91,7 +93,7 @@ export function parseCarouselCards(raw: unknown): CarouselCard[] {
 
 /** Retorna a mensagem de erro (ou null se o carrossel pode ser enviado). */
 export function validateCarousel(cards: CarouselCard[]): string | null {
-  if (cards.length < CAROUSEL_MIN_CARDS) return `O carrossel precisa de pelo menos ${CAROUSEL_MIN_CARDS} cartões`;
+  if (cards.length < CAROUSEL_MIN_CARDS) return "Adicione pelo menos 1 produto";
   if (cards.length > CAROUSEL_MAX_CARDS) return `O carrossel aceita no máximo ${CAROUSEL_MAX_CARDS} cartões`;
   const clean = cleanCarouselCards(cards);
   for (let i = 0; i < clean.length; i++) {
@@ -110,6 +112,18 @@ export function validateCarousel(cards: CarouselCard[]): string | null {
     if (!isHttpsUrl(c.product_url)) return `${label}: o link do produto precisa começar com https://`;
   }
   return null;
+}
+
+/** Com 1 produto só não existe carrossel no WhatsApp (ele precisa de 2 cartões): a mensagem sai como foto do
+ *  produto + texto + botão de link. Devolve o texto, a foto e o cartão do botão dessa mensagem. */
+export function singleProductMessage(introText: string | null | undefined, card: CarouselCard): { text: string; mediaUrl: string; card: CarouselCard } {
+  const c = cleanCarouselCards([card])[0]!;
+  const product = [c.title ? `*${c.title}*` : "", c.description].filter(Boolean).join("\n");
+  return {
+    text: [(introText || "").trim(), product].filter(Boolean).join("\n\n"),
+    mediaUrl: c.image_url,
+    card: buildButtonCard(c.button_text, c.product_url, c.image_url),
+  };
 }
 
 // ─── Mensagem com botão ──────────────────────────────────────────────────────

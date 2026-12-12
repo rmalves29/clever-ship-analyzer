@@ -3,7 +3,7 @@
  *  `fe-process-scheduled`) são os do Cartzy, que é o motor. Nada aqui depende da tabela local `envio_messages`
  *  (essa fica só com os envios automáticos de IA do CRM). */
 
-import { buildButtonCard, cleanCarouselCards, sanitizeProductSearchTerm, validateButtonMessage, validateCarousel, type CarouselCard, type CarouselProduct } from "./fe-carousel";
+import { buildButtonCard, cleanCarouselCards, sanitizeProductSearchTerm, singleProductMessage, validateButtonMessage, validateCarousel, type CarouselCard, type CarouselProduct } from "./fe-carousel";
 
 export type FeContentType = "text" | "image" | "audio" | "video" | "video_note" | "poll" | "carousel" | "button";
 
@@ -129,6 +129,14 @@ function cardsFor(type: FeContentType, cards: CarouselCard[] | undefined, mediaU
   return null;
 }
 
+/** Carrossel com 1 produto só: o WhatsApp não monta carrossel de 1 cartão, então a mensagem sai como foto do
+ *  produto + texto + botão (tipo "button"). Os outros casos passam sem mudança. */
+function singleProductAsButton<T extends { contentType: FeContentType; contentText?: string | undefined; mediaUrl?: string | undefined; carouselCards?: CarouselCard[] | undefined }>(input: T): T {
+  if (input.contentType !== "carousel" || input.carouselCards?.length !== 1) return input;
+  const one = singleProductMessage(input.contentText, input.carouselCards[0]!);
+  return { ...input, contentType: "button", contentText: one.text, mediaUrl: one.mediaUrl, carouselCards: [one.card] };
+}
+
 /** Carrossel não leva arquivo próprio (a foto é de cada cartão); os outros tipos gravam o anexo. */
 const mediaFor = (type: FeContentType, mediaUrl: string | undefined) => (type === "carousel" ? null : mediaUrl || null);
 
@@ -178,6 +186,7 @@ export async function sendFeMessages(input: FeSendInput): Promise<{ messageCount
   const tenant = await tenantId();
 
   validateContent("Mensagem", { contentType: input.contentType, text: input.contentText, mediaUrl: input.mediaUrl, pollOptions: input.pollOptions, viewOnce: input.viewOnce, carouselCards: input.carouselCards });
+  input = singleProductAsButton(input);
   const cards = cardsFor(input.contentType, input.carouselCards, input.mediaUrl);
   const extraSteps = input.extraSteps ?? [];
   extraSteps.forEach((step, i) => validateContent(`Mensagem ${i + 2}`, step));
@@ -221,8 +230,9 @@ export async function sendFeMessages(input: FeSendInput): Promise<{ messageCount
     view_once: wantsViewOnce(input.contentType, input.viewOnce),
     poll_options: input.contentType === "poll" ? cleanOptions(input.pollOptions) : null,
     poll_selectable_count: input.contentType === "poll" ? pollCount(input.pollOptions, input.pollMultiple) : null,
-    status: isScheduled ? "pending" : "sending",
-    scheduled_at: isScheduled ? new Date(scheduledMs).toISOString() : null,
+    // Envio imediato = agendado para agora: quem envia é sempre o agendador do Cartzy (ver o fim da função).
+    status: "pending",
+    scheduled_at: new Date(isScheduled ? scheduledMs : Date.now()).toISOString(),
   }));
   const { data: inserted, error: insertError } = await db.from("fe_messages").insert(firstRows).select("id, group_id");
   if (insertError) throw new Error(insertError.message);
@@ -261,32 +271,10 @@ export async function sendFeMessages(input: FeSendInput): Promise<{ messageCount
     }
   }
 
-  if (!isScheduled) {
-    const result = await invokeCartzyFunction("fe-send-message", {
-      tenant_id: tenant,
-      group_ids: targetGroupIds,
-      content_type: input.contentType,
-      content_text: input.contentText,
-      media_url: mediaFor(input.contentType, input.mediaUrl) ?? undefined,
-      poll_options: input.contentType === "poll" ? cleanOptions(input.pollOptions) : undefined,
-      poll_selectable_count: input.contentType === "poll" ? pollCount(input.pollOptions, input.pollMultiple) : undefined,
-      carousel_cards: cards ?? undefined,
-      mention_all: false,
-      message_ids: targetGroupIds.map((groupId) => insertedRows.find((m) => m.group_id === groupId)?.id),
-      async: true,
-    });
-    if (result.error) {
-      // Não deixa as mensagens presas em "sending": marca como falha com o motivo.
-      await db
-        .from("fe_messages")
-        .update({ status: "failed", error_message: String(result.error).slice(0, 300) })
-        .in("id", insertedRows.map((m) => m.id))
-        .eq("status", "sending");
-      throw new Error(result.error);
-    }
-    // Aciona já o agendador das etapas seguintes (o cron também pega em até 1 minuto).
-    if (extraSteps.length > 0) await invokeCartzyFunction("fe-process-scheduled", {}, { timeoutMs: 2500 });
-  }
+  // Envio imediato: aciona já o agendador do Cartzy, que pega as mensagens gravadas acima (vencidas agora) e as
+  // etapas seguintes. O CRM não chama `fe-send-message` direto: desde 08/12/2026 ela só aceita a própria loja
+  // logada ou o agendador, e recusa (401) a chave que o CRM usa. Se o aviso falhar, o cron de 1 minuto envia.
+  if (!isScheduled) await invokeCartzyFunction("fe-process-scheduled", {}, { timeoutMs: 4000 });
 
   return {
     messageCount: insertedRows.length * (1 + extraSteps.length),
@@ -317,6 +305,7 @@ export async function updateFePendingMessage(input: {
   scheduledAt?: string | null | undefined;
 }): Promise<{ updated: boolean }> {
   validateContent("Mensagem", { contentType: input.contentType, text: input.contentText, mediaUrl: input.mediaUrl, pollOptions: input.pollOptions, viewOnce: input.viewOnce, carouselCards: input.carouselCards });
+  input = singleProductAsButton(input);
   const db: any = await admin();
   const tenant = await tenantId();
   const { data, error } = await db

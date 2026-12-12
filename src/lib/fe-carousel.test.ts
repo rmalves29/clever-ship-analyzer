@@ -7,6 +7,7 @@ import {
   isHttpsUrl,
   parseCarouselCards,
   sanitizeProductSearchTerm,
+  singleProductMessage,
   validateButtonMessage,
   validateCarousel,
   type CarouselCard,
@@ -23,13 +24,14 @@ const card = (over: Partial<CarouselCard> = {}): CarouselCard => ({
 });
 
 describe("carrossel de produtos", () => {
-  it("aceita de 2 a 10 cartões completos", () => {
+  it("aceita de 1 a 10 cartões completos", () => {
+    expect(validateCarousel([card()])).toBeNull();
     expect(validateCarousel([card(), card()])).toBeNull();
     expect(validateCarousel(Array.from({ length: 10 }, () => card()))).toBeNull();
   });
 
-  it("recusa menos de 2 e mais de 10 cartões", () => {
-    expect(validateCarousel([card()])).toMatch(/pelo menos 2/);
+  it("recusa sem nenhum produto e com mais de 10 cartões", () => {
+    expect(validateCarousel([])).toMatch(/pelo menos 1 produto/);
     expect(validateCarousel(Array.from({ length: 11 }, () => card()))).toMatch(/no máximo 10/);
   });
 
@@ -58,6 +60,14 @@ describe("carrossel de produtos", () => {
     expect(cleanCarouselCards([card({ title: "  A  ", product_url: " https://a.com/x " })])[0]).toMatchObject({ title: "A", product_url: "https://a.com/x" });
     expect(parseCarouselCards(null)).toEqual([]);
     expect(parseCarouselCards([{ title: "A", product_id: 7 }, null, "x"])).toEqual([{ title: "A", description: "", button_text: "", image_url: "", product_url: "", shopify_product_id: null }]);
+  });
+
+  it("com 1 produto só, vira mensagem de foto + texto + botão", () => {
+    const one = singleProductMessage("  Novidade de hoje  ", card({ title: " Colar Gota ", button_text: " Quero o meu " }));
+    expect(one.text).toBe("Novidade de hoje\n\n*Colar Gota*\nR$ 49,90");
+    expect(one.mediaUrl).toBe("https://cdn.loja.com/colar.jpg");
+    expect(one.card).toMatchObject({ button_text: "Quero o meu", product_url: "https://loja.com/products/colar-gota", image_url: "https://cdn.loja.com/colar.jpg", title: "" });
+    expect(singleProductMessage("", card()).text).toBe("*Colar Gota*\nR$ 49,90");
   });
 
   it("cartão manual novo já vem com o botão Comprar", () => {

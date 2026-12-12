@@ -18,6 +18,7 @@ import {
   CAROUSEL_LIMITS,
   CAROUSEL_MAX_CARDS,
   CAROUSEL_MIN_CARDS,
+  CAROUSEL_SIDE_BY_SIDE_MIN,
   cardFromProduct,
   emptyCarouselCard,
   formatCarouselPrice,
@@ -77,14 +78,19 @@ export function CarouselCardsEditor({ cards, onChange }: { cards: CarouselCard[]
     <Stack spacing={1.5}>
       <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
         <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          Cartões do carrossel (de {CAROUSEL_MIN_CARDS} a {CAROUSEL_MAX_CARDS})
+          Produtos (de {CAROUSEL_MIN_CARDS} a {CAROUSEL_MAX_CARDS})
         </Typography>
         <Chip size="small" color={cards.length < CAROUSEL_MIN_CARDS ? "default" : "primary"} variant={cards.length < CAROUSEL_MIN_CARDS ? "outlined" : "filled"} label={`${cards.length} de ${CAROUSEL_MAX_CARDS}`} />
       </Stack>
 
       {cards.length === 0 && (
         <Typography variant="body2" color="text.secondary" sx={{ border: "1px dashed", borderColor: "divider", borderRadius: 2, p: 1.5 }}>
-          Nenhum cartão ainda. Escolha produtos do site ou crie um cartão manual.
+          Nenhum produto ainda. Escolha produtos do site ou crie um cartão manual.
+        </Typography>
+      )}
+      {cards.length > 0 && cards.length < CAROUSEL_SIDE_BY_SIDE_MIN && (
+        <Typography variant="caption" color="text.secondary">
+          Com 1 produto só, a mensagem sai como foto + texto + botão. A partir de {CAROUSEL_SIDE_BY_SIDE_MIN} produtos eles saem lado a lado, em carrossel.
         </Typography>
       )}
 

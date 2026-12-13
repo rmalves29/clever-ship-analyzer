@@ -1,4 +1,4 @@
-import { SESSION_TEXT_TEMPLATE } from "./whatsapp-session";
+import { SESSION_TEXT_TEMPLATE, sessionInboxBody } from "./whatsapp-session";
 import { isRecoveryCampaign } from "./purchase-recovery";
 import type { WorkerRecoveryDecision } from "./purchase-recovery.server";
 /**
@@ -459,7 +459,9 @@ export async function enqueueCampaign(
   }
 
   // Mídia do cabeçalho, quando existe, é a mesma pra campanha inteira nos casos reais.
-  const headerMediaUrl = mediaByPhone.size > 0 ? [...mediaByPhone.values()][0]! : campaign.header_media_url;
+  // Na mensagem livre a mídia é a imagem escolhida na criação da campanha, nunca a do destinatário.
+  const headerMediaUrl =
+    campaign.template_name !== SESSION_TEXT_TEMPLATE && mediaByPhone.size > 0 ? [...mediaByPhone.values()][0]! : campaign.header_media_url;
 
   if (queued === 0) {
     const alreadyQueued = await countPendingJobs(campaignId);
@@ -876,7 +878,7 @@ export async function processWhatsappQueueBatch(options?: {
         })
       : campaign.template_name === SESSION_TEXT_TEMPLATE
         ? await (await import("./whatsapp-session.server")).sendSessionCampaignText({
-            to: recipient.phone, text: bodyParams[0] ?? "",
+            to: recipient.phone, text: bodyParams[0] ?? "", imageUrl: campaign.header_media_url,
             accessToken: settings.accessToken ?? "", phoneNumberId: settings.phoneNumberId ?? "",
           })
         : await sendTemplateMessage({
@@ -897,7 +899,7 @@ export async function processWhatsappQueueBatch(options?: {
       let body: string | null = null;
       if (!useMock) {
         const templateBody = templateBodyByKey?.get(`${campaign.template_name}:${templateLanguage}`);
-        body = campaign.template_name === SESSION_TEXT_TEMPLATE ? bodyParams[0] ?? "" : templateBody
+        body = campaign.template_name === SESSION_TEXT_TEMPLATE ? sessionInboxBody(bodyParams[0] ?? "", campaign.header_media_url) : templateBody
           ? renderTemplateBody(templateBody, bodyParams, campaign.body_param_tokens)
           : `Template: ${campaign.template_name}`;
         phone = toE164(recipient.phone);

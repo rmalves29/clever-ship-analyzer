@@ -4,6 +4,8 @@ import { z } from "zod";
 export const campaignDraftFormSchema = z.object({
   deliveryMode: z.enum(["template", "session"]).default("template"),
   freeText: z.string().max(4096).default(""),
+  /** Imagem da mensagem livre (link público do arquivo enviado); vazio = sem imagem. */
+  imageUrl: z.string().max(1000).default(""),
   audience: z.string().max(200).default("sem_recompra"),
   templateName: z.string().max(200).default(""),
   params: z.array(z.string().max(2000)).max(20).default([]),

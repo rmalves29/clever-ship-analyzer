@@ -96,6 +96,7 @@ export const previewSegment = createServerFn({ method: "POST" })
 const createCampaignSchema = z.object({
   deliveryMode: z.enum(["template", "session"]).default("template"),
   freeText: z.string().max(4096).optional(),
+  imageUrl: z.string().max(1000).optional(),
   nome: z.string().min(1),
   segmentType: z.string(),
   segmentId: z.string().uuid().optional(),
@@ -124,7 +125,7 @@ export const createAndSendCampaign = createServerFn({ method: "POST" })
   .validator((data: unknown) => createCampaignSchema.parse(data))
   .handler(async ({ data }) => {
     if (data.deliveryMode === "session") {
-      const error = sessionTextError(data.freeText ?? "");
+      const error = sessionTextError(data.freeText ?? "", data.imageUrl);
       if (error) return { success: false as const, error };
     } else if (data.templateName === SESSION_TEXT_TEMPLATE) {
       return { success: false as const, error: "Selecione o modo Mensagem livre para esse envio." };
@@ -148,6 +149,7 @@ export const createAndSendCampaign = createServerFn({ method: "POST" })
         segmentId: data.segmentId,
         deliveryMode: data.deliveryMode,
         freeText: data.freeText,
+        imageUrl: data.deliveryMode === "session" ? data.imageUrl : undefined,
         messageType: data.deliveryMode === "session" ? "marketing" : data.messageType,
         templateName: data.templateName,
         templateLanguage: data.templateLanguage,

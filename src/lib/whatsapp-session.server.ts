@@ -1,4 +1,4 @@
-import { isSessionWindowOpen, sessionTextError } from "./whatsapp-session";
+import { isSessionWindowOpen, sessionImageUrl, sessionTextError } from "./whatsapp-session";
 import { META_GRAPH_API_VERSION } from "./whatsapp-phone-registration";
 
 export async function getOpenSessionPhones(phones: string[]): Promise<Set<string>> {
@@ -18,8 +18,11 @@ export async function getOpenSessionPhones(phones: string[]): Promise<Set<string
  * the worker immediately before sending, including retries and scheduled jobs. */
 export async function sendSessionCampaignText(input: {
   to: string; text: string; accessToken: string; phoneNumberId: string;
+  /** Imagem opcional: com ela a mensagem sai como foto e o texto vira a legenda. */
+  imageUrl?: string | null | undefined;
 }) {
-  const invalid = sessionTextError(input.text);
+  const imageUrl = sessionImageUrl(input.imageUrl);
+  const invalid = sessionTextError(input.text, imageUrl);
   if (invalid) return { ok: false as const, error: invalid, permanent: true };
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const { data, error } = await supabaseAdmin.from("whatsapp_inbox_threads")
@@ -31,7 +34,11 @@ export async function sendSessionCampaignText(input: {
   const res = await fetch(`https://graph.facebook.com/${META_GRAPH_API_VERSION}/${input.phoneNumberId}/messages`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.accessToken}` },
-    body: JSON.stringify({ messaging_product: "whatsapp", to: input.to, type: "text", text: { body: input.text.trim(), preview_url: true } }),
+    body: JSON.stringify(
+      imageUrl
+        ? { messaging_product: "whatsapp", to: input.to, type: "image", image: { link: imageUrl, ...(input.text.trim() ? { caption: input.text.trim() } : {}) } }
+        : { messaging_product: "whatsapp", to: input.to, type: "text", text: { body: input.text.trim(), preview_url: true } },
+    ),
   }).catch(() => null);
   if (!res) return { ok: false as const, error: "Falha de conexão com a Meta." };
   const json = await res.json().catch(() => ({}));

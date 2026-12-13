@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSessionWindowOpen, sessionTextError } from "./whatsapp-session";
+import { isSessionWindowOpen, sessionImageError, sessionInboxBody, sessionTextError } from "./whatsapp-session";
 import { campaignDraftFormSchema } from "./wa-campaign-drafts-shared";
 
 describe("campanhas de texto na janela de atendimento", () => {
@@ -17,5 +17,22 @@ describe("campanhas de texto na janela de atendimento", () => {
     expect(sessionTextError("a".repeat(4097))).not.toBeNull();
     expect(campaignDraftFormSchema.parse({ deliveryMode: "session", freeText }).freeText).toBe(freeText);
     expect(campaignDraftFormSchema.parse({}).deliveryMode).toBe("template");
+  });
+  it("com imagem o texto é opcional e limitado ao tamanho da legenda", () => {
+    const image = "https://loja.supabase.co/storage/v1/object/public/flow-uploads/conversation/1-promo.png";
+    expect(sessionTextError("", image)).toBeNull();
+    expect(sessionTextError("a".repeat(1024), image)).toBeNull();
+    expect(sessionTextError("a".repeat(1025), image)).toMatch(/1\.024/);
+    expect(sessionTextError("a".repeat(1025), "  ")).toBeNull();
+    expect(sessionTextError("Oi", "http://sem-seguranca.com/a.png")).toMatch(/imagem/);
+    expect(sessionImageError("")).toBeNull();
+    expect(sessionImageError("https://x.com/a b.png")).not.toBeNull();
+  });
+  it("registra na caixa de entrada que a mensagem levou imagem e guarda a imagem no rascunho", () => {
+    expect(sessionInboxBody(" Oi ", null)).toBe("Oi");
+    expect(sessionInboxBody("Oi", "https://x.com/a.png")).toBe("[Imagem]\nOi");
+    expect(sessionInboxBody("", "https://x.com/a.png")).toBe("[Imagem]");
+    expect(campaignDraftFormSchema.parse({}).imageUrl).toBe("");
+    expect(campaignDraftFormSchema.parse({ imageUrl: "https://x.com/a.png" }).imageUrl).toBe("https://x.com/a.png");
   });
 });

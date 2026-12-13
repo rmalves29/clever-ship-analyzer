@@ -16,6 +16,19 @@ describe("envio de sessão", () => {
     expect(await sendSessionCampaignText(input)).toEqual({ ok: true, waMessageId: "sent-test" });
     expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toMatchObject({ type: "text", text: { body: input.text, preview_url: true } });
   });
+  it("com imagem envia a foto com o texto como legenda (ou sem legenda, se não houver texto)", async () => {
+    mocks.maybeSingle.mockResolvedValue({ data: { last_inbound_at: "2026-11-14T21:00:00Z" }, error: null });
+    mocks.fetch.mockResolvedValue({ ok: true, json: async () => ({ messages: [{ id: "sent-img" }] }) });
+    const imageUrl = "https://example.com/promo.png";
+    expect(await sendSessionCampaignText({ ...input, imageUrl })).toEqual({ ok: true, waMessageId: "sent-img" });
+    expect(JSON.parse(mocks.fetch.mock.calls[0]![1].body)).toEqual({ messaging_product: "whatsapp", to: input.to, type: "image", image: { link: imageUrl, caption: input.text } });
+    expect(await sendSessionCampaignText({ ...input, text: "", imageUrl })).toMatchObject({ ok: true });
+    expect(JSON.parse(mocks.fetch.mock.calls[1]![1].body).image).toEqual({ link: imageUrl });
+  });
+  it("com imagem recusa legenda acima de 1.024 caracteres sem chamar a Meta", async () => {
+    expect(await sendSessionCampaignText({ ...input, text: "a".repeat(1025), imageUrl: "https://example.com/promo.png" })).toMatchObject({ ok: false, permanent: true });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
   it("revalida no próximo envio e não chama a Meta após o vencimento", async () => {
     mocks.maybeSingle.mockResolvedValue({ data: { last_inbound_at: "2026-11-13T22:00:00Z" }, error: null });
     expect(await sendSessionCampaignText(input)).toMatchObject({ ok: false, permanent: true });

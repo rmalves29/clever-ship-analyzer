@@ -1,4 +1,4 @@
-import { SESSION_TEXT_TEMPLATE, sessionTextError } from "./whatsapp-session";
+import { SESSION_TEXT_TEMPLATE, sessionImageUrl, sessionTextError } from "./whatsapp-session";
 import { GOALS, type SegmentType } from "./crm-mock";
 import { buildBodyParameters } from "./whatsapp-template-body-tokens";
 import { findFirstTouchCampaign } from "./whatsapp-attribution";
@@ -649,6 +649,8 @@ async function rememberCampaignCouponCode(
 export type NewCampaignInput = {
   deliveryMode?: "template" | "session";
   freeText?: string | undefined;
+  /** Só na mensagem livre: imagem enviada junto (o texto vira a legenda). */
+  imageUrl?: string | undefined;
   nome: string;
   segmentType: string;
   segmentId?: string | undefined;
@@ -674,12 +676,13 @@ export async function createCampaignRow(input: NewCampaignInput, status: "aguard
   const settings = await loadSettings();
 
   const session = input.deliveryMode === "session";
+  const sessionImage = session ? sessionImageUrl(input.imageUrl) : null;
   if (session) {
-    const error = sessionTextError(input.freeText ?? "");
+    const error = sessionTextError(input.freeText ?? "", sessionImage);
     if (error) return { success: false as const, error };
   }
   const templateName = session ? SESSION_TEXT_TEMPLATE : input.templateName?.trim() || settings.templateName;
-  const bodyParams = session ? [input.freeText!.trim()] : input.bodyParams;
+  const bodyParams = session ? [(input.freeText ?? "").trim()] : input.bodyParams;
   const bodyParamTokens = session ? null : input.bodyParamTokens ?? null;
   const messageType = session ? "marketing" : input.messageType;
   const segmentId = input.segmentId;
@@ -712,6 +715,7 @@ export async function createCampaignRow(input: NewCampaignInput, status: "aguard
       message_type: messageType,
       body_params: bodyParams,
       body_param_tokens: bodyParamTokens,
+      ...(sessionImage ? { header_media_url: sessionImage } : {}),
       coupon_code: normalizeCouponCode(input.couponCode) || null,
       automation_id: input.automationId ?? null,
       automation_step_id: input.automationStepId ?? null,

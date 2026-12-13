@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, createLink, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ChevronLeft, Send, Users, AlertTriangle, Clock, Save } from "lucide-react";
+import { ChevronLeft, Send, Users, AlertTriangle, Clock, Save, ImagePlus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -24,6 +24,8 @@ import { getStaticLists } from "@/lib/crm-static-lists.functions";
 import { extractTemplateBodyTokens } from "@/lib/whatsapp-template-body-tokens";
 import { DYNAMIC_VARS } from "@/lib/whatsapp-dynamic-vars";
 import { normalizeWhatsappAudienceSelection } from "@/lib/whatsapp-audience-selection";
+import { createConversationMediaUpload } from "@/lib/conversational-flows.functions";
+import { SESSION_CAPTION_MAX_LENGTH, SESSION_TEXT_MAX_LENGTH, sessionTextError } from "@/lib/whatsapp-session";
 
 export const Route = createFileRoute("/whatsapp/nova")({
   head: () => ({
@@ -77,7 +79,13 @@ function NovaCampanha() {
   const [audience, setAudience] = useState("sem_recompra");
   const [deliveryMode, setDeliveryMode] = useState<"template" | "session">("template");
   const [freeText, setFreeText] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const runCreateUpload = useServerFn(createConversationMediaUpload);
   const session = deliveryMode === "session";
+  const textLimit = imageUrl ? SESSION_CAPTION_MAX_LENGTH : SESSION_TEXT_MAX_LENGTH;
+  const sessionError = session ? sessionTextError(freeText, imageUrl) : null;
   const [templateName, setTemplateName] = useState("");
   const [params, setParams] = useState<string[]>([]);
   const [activeVar, setActiveVar] = useState(0);
@@ -106,6 +114,7 @@ function NovaCampanha() {
     setAudience(f.audience);
     setDeliveryMode(f.deliveryMode);
     setFreeText(f.freeText);
+    setImageUrl(f.imageUrl ?? "");
     setTemplateName(f.templateName);
     setParams(f.params);
     setCoupon(f.coupon);
@@ -167,8 +176,10 @@ function NovaCampanha() {
     ? "Atualizando o público…"
     : !nome.trim()
     ? "Dê um nome à campanha."
-    : session && !freeText.trim()
-      ? "Escreva a mensagem livre."
+    : uploadingImage
+      ? "Enviando a imagem…"
+    : sessionError
+      ? sessionError
       : !session && !template
       ? "Escolha um modelo aprovado."
       : destinatarios === 0
@@ -181,7 +192,7 @@ function NovaCampanha() {
     setSavingDraft(true);
     try {
       const res = await runSaveDraft({
-        data: { id: draftId ?? undefined, name: nome.trim(), form: { deliveryMode, freeText, audience, templateName, params, coupon, tag, requireApproval, scheduleOn, scheduledAt } },
+        data: { id: draftId ?? undefined, name: nome.trim(), form: { deliveryMode, freeText, imageUrl, audience, templateName, params, coupon, tag, requireApproval, scheduleOn, scheduledAt } },
       });
       if (!res.success) {
         toast.error(res.error);
@@ -196,6 +207,31 @@ function NovaCampanha() {
     }
   };
 
+  /** A imagem vai direto do navegador para o armazenamento; a campanha guarda só o link público. */
+  const uploadImage = async (file: File) => {
+    setUploadingImage(true);
+    try {
+      const prepared = await runCreateUpload({ data: { mediaType: "image", fileName: file.name, contentType: file.type, size: file.size } });
+      if (!prepared.success) {
+        toast.error(prepared.error);
+        return;
+      }
+      const form = new FormData();
+      form.append("cacheControl", "3600");
+      form.append("", new File([file], file.name, { type: prepared.contentType }));
+      const res = await fetch(prepared.signedUrl, { method: "PUT", body: form });
+      if (!res.ok) {
+        toast.error("Não consegui enviar a imagem. Tente de novo.");
+        return;
+      }
+      setImageUrl(prepared.publicUrl);
+    } catch (e: any) {
+      toast.error("Erro ao enviar a imagem: " + (e?.message ?? "falha desconhecida"));
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const submit = async () => {
     if (blocker || !selection || (!session && !template)) return;
     setBusy(true);
@@ -207,6 +243,7 @@ function NovaCampanha() {
           segmentId: selection.segmentId,
           deliveryMode,
           freeText: session ? freeText.trim() : undefined,
+          imageUrl: session && imageUrl ? imageUrl : undefined,
           messageType: !session && String(template?.category).toUpperCase() === "UTILITY" ? "utility" : "marketing",
           templateName: session ? undefined : template?.name,
           templateLanguage: session ? undefined : template?.language,
@@ -289,7 +326,46 @@ function NovaCampanha() {
             </TextField>
             {session ? <>
               <Typography variant="body2" color="text.secondary">Somente contatos que mandaram mensagem nas últimas 24 horas receberão o texto. A janela será verificada antes de cada envio; contatos com janela encerrada serão descartados. Opt-outs de marketing continuam excluídos.</Typography>
-              <TextField label="Mensagem livre" value={freeText} onChange={(e) => setFreeText(e.target.value)} multiline minRows={6} fullWidth slotProps={{ htmlInput: { maxLength: 4096 } }} helperText={`${freeText.length}/4096 caracteres · links são permitidos`} />
+              <TextField
+                label={imageUrl ? "Legenda da imagem (opcional)" : "Mensagem livre"}
+                value={freeText}
+                onChange={(e) => setFreeText(e.target.value)}
+                multiline
+                minRows={6}
+                fullWidth
+                error={freeText.trim().length > textLimit}
+                slotProps={{ htmlInput: { maxLength: SESSION_TEXT_MAX_LENGTH } }}
+                helperText={`${freeText.trim().length}/${textLimit.toLocaleString("pt-BR")} caracteres · links são permitidos${imageUrl ? " · com imagem o texto vai como legenda" : ""}`}
+              />
+              <Box>
+                <Typography variant="caption" sx={{ display: "block", fontWeight: 600, mb: 0.75 }}>Imagem (opcional)</Typography>
+                <input
+                  ref={imageInput}
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void uploadImage(file);
+                  }}
+                />
+                {imageUrl ? (
+                  <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", border: "1px solid", borderColor: "divider", borderRadius: 2, p: 1 }}>
+                    <Box component="img" src={imageUrl} alt="Imagem da mensagem" sx={{ width: 72, height: 72, borderRadius: 1.5, objectFit: "cover", flexShrink: 0 }} />
+                    <Typography variant="body2" color="text.secondary" sx={{ mr: "auto" }}>Imagem anexada. Ela chega junto com o texto, na mesma mensagem.</Typography>
+                    <Button size="small" variant="text" disabled={uploadingImage} onClick={() => imageInput.current?.click()}>Trocar</Button>
+                    <Button size="small" color="error" variant="text" startIcon={<Trash2 size={14} />} disabled={uploadingImage} onClick={() => setImageUrl("")}>Remover</Button>
+                  </Stack>
+                ) : (
+                  <Button variant="outlined" startIcon={<ImagePlus size={16} />} disabled={uploadingImage} onClick={() => imageInput.current?.click()}>
+                    {uploadingImage ? "Enviando imagem…" : "Adicionar imagem"}
+                  </Button>
+                )}
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.75 }}>
+                  JPG ou PNG, até 5 MB. Com imagem, o texto pode ter até 1.024 caracteres.
+                </Typography>
+              </Box>
             </> : <>
             <TextField select label="Modelo aprovado" value={templateName} onChange={(e) => setTemplateName(e.target.value)} fullWidth
               slotProps={{ select: { displayEmpty: true } }}
@@ -378,8 +454,11 @@ function NovaCampanha() {
           <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 3, p: 2.5 }}>
             <Typography variant="caption" sx={{ textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary" }}>Prévia da mensagem</Typography>
             <Box sx={{ mt: 1.5, borderRadius: 4, bgcolor: "#0b141a", p: 2 }}>
-              <Box sx={{ maxWidth: "85%", borderRadius: 3, borderTopLeftRadius: 4, bgcolor: "#005c4b", px: 1.5, py: 1, fontSize: 14, lineHeight: 1.6, color: "#fff", whiteSpace: "pre-wrap" }}>
-                {renderedBody || (session ? "Escreva a mensagem para ver a prévia." : "Escolha um modelo para ver a mensagem.")}
+              <Box sx={{ maxWidth: "85%", borderRadius: 3, borderTopLeftRadius: 4, bgcolor: "#005c4b", px: 1.5, py: 1, fontSize: 14, lineHeight: 1.6, color: "#fff", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {session && imageUrl && (
+                  <Box component="img" src={imageUrl} alt="Imagem da mensagem" sx={{ display: "block", width: "100%", maxHeight: 320, objectFit: "cover", borderRadius: 2, mb: renderedBody ? 1 : 0 }} />
+                )}
+                {renderedBody || (session ? (imageUrl ? "" : "Escreva a mensagem para ver a prévia.") : "Escolha um modelo para ver a mensagem.")}
               </Box>
             </Box>
             {!session && template && (
